@@ -12,6 +12,8 @@ import type {
   Project,
   ProjectRepository,
   SettingsRepository,
+  Task,
+  TaskRepository,
   TimeEntry,
   TimeEntryListItem,
   TimeEntryRepository,
@@ -139,6 +141,16 @@ function mapClient(row: ClientRow): Client {
 export class SqliteClientRepository implements ClientRepository {
   public constructor(private readonly db: SqliteDatabase) {}
 
+  public listAll(): Client[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, name, description, color_hex, work_type, created_at, updated_at, archived_at
+         FROM clients ORDER BY archived_at IS NOT NULL, name COLLATE NOCASE, created_at`,
+      )
+      .all() as ClientRow[];
+    return rows.map(mapClient);
+  }
+
   public listActive(): Client[] {
     const rows = this.db
       .prepare(
@@ -175,6 +187,23 @@ export class SqliteClientRepository implements ClientRepository {
       )
       .run(client);
   }
+
+  public update(client: Client): void {
+    const result = this.db
+      .prepare(
+        `UPDATE clients SET name=@name, description=@description, color_hex=@colorHex,
+           work_type=@workType, updated_at=@updatedAt WHERE id=@id`,
+      )
+      .run(client);
+    if (result.changes !== 1) throw new Error('Client could not be updated.');
+  }
+
+  public setArchivedAt(id: string, archivedAt: string | null, updatedAt: string): void {
+    const result = this.db
+      .prepare('UPDATE clients SET archived_at = ?, updated_at = ? WHERE id = ?')
+      .run(archivedAt, updatedAt, id);
+    if (result.changes !== 1) throw new Error('Client could not be archived or restored.');
+  }
 }
 
 type ProjectRow = {
@@ -209,6 +238,17 @@ function mapProject(row: ProjectRow): Project {
 
 export class SqliteProjectRepository implements ProjectRepository {
   public constructor(private readonly db: SqliteDatabase) {}
+
+  public listAll(): Project[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, client_id, name, description, status, color_hex, work_type_override,
+           created_at, updated_at, completed_at, archived_at
+         FROM projects ORDER BY archived_at IS NOT NULL, name COLLATE NOCASE, created_at`,
+      )
+      .all() as ProjectRow[];
+    return rows.map(mapProject);
+  }
 
   public listActive(): Project[] {
     const rows = this.db
@@ -254,6 +294,16 @@ export class SqliteProjectRepository implements ProjectRepository {
       .run(project);
   }
 
+  public update(project: Project): void {
+    const result = this.db
+      .prepare(
+        `UPDATE projects SET name=@name, description=@description, color_hex=@colorHex,
+           work_type_override=@workTypeOverride, updated_at=@updatedAt WHERE id=@id`,
+      )
+      .run(project);
+    if (result.changes !== 1) throw new Error('Project could not be updated.');
+  }
+
   public markInProgress(id: string, updatedAt: string): void {
     this.db
       .prepare(
@@ -263,6 +313,146 @@ export class SqliteProjectRepository implements ProjectRepository {
     `,
       )
       .run(updatedAt, id);
+  }
+
+  public setStatus(
+    id: string,
+    status: Project['status'],
+    completedAt: string | null,
+    updatedAt: string,
+  ): void {
+    const result = this.db
+      .prepare('UPDATE projects SET status=?, completed_at=?, updated_at=? WHERE id=?')
+      .run(status, completedAt, updatedAt, id);
+    if (result.changes !== 1) throw new Error('Project status could not be updated.');
+  }
+
+  public setArchivedAt(id: string, archivedAt: string | null, updatedAt: string): void {
+    const result = this.db
+      .prepare('UPDATE projects SET archived_at=?, updated_at=? WHERE id=?')
+      .run(archivedAt, updatedAt, id);
+    if (result.changes !== 1) throw new Error('Project could not be archived or restored.');
+  }
+}
+
+type TaskRow = {
+  id: string;
+  project_id: string;
+  name: string;
+  description: string;
+  status: Task['status'];
+  color_hex: string | null;
+  work_type_override: Task['workTypeOverride'];
+  estimated_seconds: number | null;
+  budget_amount_minor: number | null;
+  budget_currency_code: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+  archived_at: string | null;
+};
+
+const TASK_SELECT = `SELECT id, project_id, name, description, status, color_hex, work_type_override,
+  estimated_seconds, budget_amount_minor, budget_currency_code, created_at, updated_at,
+  completed_at, archived_at FROM tasks`;
+
+function mapTask(row: TaskRow): Task {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    name: row.name,
+    description: row.description,
+    status: row.status,
+    colorHex: row.color_hex,
+    workTypeOverride: row.work_type_override,
+    estimatedSeconds: row.estimated_seconds,
+    budgetAmountMinor: row.budget_amount_minor,
+    budgetCurrencyCode: row.budget_currency_code,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    completedAt: row.completed_at,
+    archivedAt: row.archived_at,
+  };
+}
+
+export class SqliteTaskRepository implements TaskRepository {
+  public constructor(private readonly db: SqliteDatabase) {}
+
+  public listAll(): Task[] {
+    const rows = this.db
+      .prepare(`${TASK_SELECT} ORDER BY archived_at IS NOT NULL, name COLLATE NOCASE, created_at`)
+      .all() as TaskRow[];
+    return rows.map(mapTask);
+  }
+
+  public listActive(): Task[] {
+    const rows = this.db
+      .prepare(`${TASK_SELECT} WHERE archived_at IS NULL ORDER BY name COLLATE NOCASE, created_at`)
+      .all() as TaskRow[];
+    return rows.map(mapTask);
+  }
+
+  public listActiveForProject(projectId: string): Task[] {
+    const rows = this.db
+      .prepare(
+        `${TASK_SELECT} WHERE project_id = ? AND archived_at IS NULL ORDER BY name COLLATE NOCASE, created_at`,
+      )
+      .all(projectId) as TaskRow[];
+    return rows.map(mapTask);
+  }
+
+  public getById(id: string): Task | null {
+    const row = this.db.prepare(`${TASK_SELECT} WHERE id = ?`).get(id) as TaskRow | undefined;
+    return row ? mapTask(row) : null;
+  }
+
+  public create(task: Task): void {
+    this.db
+      .prepare(
+        `INSERT INTO tasks(id, project_id, name, description, status, color_hex, work_type_override,
+          estimated_seconds, budget_amount_minor, budget_currency_code, created_at, updated_at,
+          completed_at, archived_at) VALUES (@id, @projectId, @name, @description, @status,
+          @colorHex, @workTypeOverride, @estimatedSeconds, @budgetAmountMinor, @budgetCurrencyCode,
+          @createdAt, @updatedAt, @completedAt, @archivedAt)`,
+      )
+      .run(task);
+  }
+
+  public update(task: Task): void {
+    const result = this.db
+      .prepare(
+        `UPDATE tasks SET name=@name, description=@description, color_hex=@colorHex,
+          work_type_override=@workTypeOverride, updated_at=@updatedAt WHERE id=@id`,
+      )
+      .run(task);
+    if (result.changes !== 1) throw new Error('Task could not be updated.');
+  }
+
+  public markInProgress(id: string, updatedAt: string): void {
+    this.db
+      .prepare(
+        "UPDATE tasks SET status='in_progress', updated_at=? WHERE id=? AND status='not_started'",
+      )
+      .run(updatedAt, id);
+  }
+
+  public setStatus(
+    id: string,
+    status: Task['status'],
+    completedAt: string | null,
+    updatedAt: string,
+  ): void {
+    const result = this.db
+      .prepare('UPDATE tasks SET status=?, completed_at=?, updated_at=? WHERE id=?')
+      .run(status, completedAt, updatedAt, id);
+    if (result.changes !== 1) throw new Error('Task status could not be updated.');
+  }
+
+  public setArchivedAt(id: string, archivedAt: string | null, updatedAt: string): void {
+    const result = this.db
+      .prepare('UPDATE tasks SET archived_at=?, updated_at=? WHERE id=?')
+      .run(archivedAt, updatedAt, id);
+    if (result.changes !== 1) throw new Error('Task could not be archived or restored.');
   }
 }
 
@@ -372,6 +562,7 @@ type TimeEntryRow = {
   updated_at: string;
   client_name: string;
   project_name: string;
+  task_name: string | null;
 };
 
 const TIME_ENTRY_SELECT = `
@@ -382,10 +573,11 @@ const TIME_ENTRY_SELECT = `
          e.hourly_rate_minor_snapshot, e.currency_code_snapshot, e.rounding_mode_snapshot,
          e.rounding_increment_minutes_snapshot, e.raw_duration_seconds,
          e.rounded_duration_seconds, e.calculated_amount_minor, e.created_at, e.updated_at,
-         c.name AS client_name, p.name AS project_name
+         c.name AS client_name, p.name AS project_name, t.name AS task_name
   FROM time_entries e
   JOIN clients c ON c.id = e.client_id
   JOIN projects p ON p.id = e.project_id
+  LEFT JOIN tasks t ON t.id = e.task_id
 `;
 
 function mapTimeEntry(row: TimeEntryRow): TimeEntryListItem {
@@ -418,6 +610,7 @@ function mapTimeEntry(row: TimeEntryRow): TimeEntryListItem {
     updatedAt: row.updated_at,
     clientName: row.client_name,
     projectName: row.project_name,
+    taskName: row.task_name,
   };
 }
 

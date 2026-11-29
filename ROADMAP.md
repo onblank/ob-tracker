@@ -62,7 +62,9 @@ entries or distorted totals.
 
 - [ ] **3.1 — Client, Project and Task lifecycle.** Add editing, archiving and reopening with
       valid status transitions. Track against optional Tasks while retaining Client and Project
-      references. Verify historical entries remain readable after archive.
+      references. Verify historical entries remain readable after archive. Implementation and
+      `pnpm check` pass on `feature/work-entity-lifecycle`; keep this item open until its PR is
+      integrated and verified on `dev`.
 - [ ] **3.2 — Work planning and discovery.** Add estimates, budgets, favorites, recents and
       hierarchy search/filters. Verify selections and reported actuals when items are completed or
       archived.

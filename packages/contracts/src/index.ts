@@ -40,6 +40,23 @@ export interface Project {
   readonly archivedAt: string | null;
 }
 
+export interface Task {
+  readonly id: string;
+  readonly projectId: string;
+  readonly name: string;
+  readonly description: string;
+  readonly status: EntityStatus;
+  readonly colorHex: string | null;
+  readonly workTypeOverride: WorkType | null;
+  readonly estimatedSeconds: number | null;
+  readonly budgetAmountMinor: number | null;
+  readonly budgetCurrencyCode: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly completedAt: string | null;
+  readonly archivedAt: string | null;
+}
+
 export interface BillingTerm {
   readonly id: string;
   readonly clientId: string | null;
@@ -87,6 +104,7 @@ export interface TimeEntry {
 export interface TimeEntryListItem extends TimeEntry {
   readonly clientName: string;
   readonly projectName: string;
+  readonly taskName: string | null;
 }
 
 export interface CloseTimeEntryInput {
@@ -121,15 +139,33 @@ export interface WorkerRepository {
   create(input: Worker): void;
 }
 export interface ClientRepository {
+  listAll(): Client[];
   listActive(): Client[];
   getById(id: string): Client | null;
   create(input: Client): void;
+  update(input: Client): void;
+  setArchivedAt(id: string, archivedAt: string | null, updatedAt: string): void;
 }
 export interface ProjectRepository {
+  listAll(): Project[];
   listActive(): Project[];
   getById(id: string): Project | null;
   create(input: Project): void;
+  update(input: Project): void;
   markInProgress(id: string, updatedAt: string): void;
+  setStatus(id: string, status: EntityStatus, completedAt: string | null, updatedAt: string): void;
+  setArchivedAt(id: string, archivedAt: string | null, updatedAt: string): void;
+}
+export interface TaskRepository {
+  listAll(): Task[];
+  listActive(): Task[];
+  listActiveForProject(projectId: string): Task[];
+  getById(id: string): Task | null;
+  create(input: Task): void;
+  update(input: Task): void;
+  markInProgress(id: string, updatedAt: string): void;
+  setStatus(id: string, status: EntityStatus, completedAt: string | null, updatedAt: string): void;
+  setArchivedAt(id: string, archivedAt: string | null, updatedAt: string): void;
 }
 export interface BillingTermRepository {
   findEffectiveForClient(clientId: string, at: string): BillingTerm | null;

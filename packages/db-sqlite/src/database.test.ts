@@ -6,6 +6,7 @@ import {
   CreateClient,
   CreateManualTimeEntry,
   CreateProject,
+  CreateTask,
   GetTrackerState,
   GetDailyHistory,
   EditTimeEntry,
@@ -21,6 +22,7 @@ import {
   SqliteBillingTermRepository,
   SqliteClientRepository,
   SqliteProjectRepository,
+  SqliteTaskRepository,
   SqliteSettingsRepository,
   SqliteTimeEntryRepository,
   SqliteUnitOfWork,
@@ -248,6 +250,7 @@ describe('first tracked session', () => {
     const workers = new SqliteWorkerRepository(db);
     const clients = new SqliteClientRepository(db);
     const projects = new SqliteProjectRepository(db);
+    const tasks = new SqliteTaskRepository(db);
     const billingTerms = new SqliteBillingTermRepository(db);
     const entries = new SqliteTimeEntryRepository(db);
     const settings = new SqliteSettingsRepository(db);
@@ -268,6 +271,7 @@ describe('first tracked session', () => {
       workers,
       clients,
       projects,
+      tasks,
       billingTerms,
       entries,
       settings,
@@ -280,17 +284,24 @@ describe('first tracked session', () => {
 
     const client = createClient.execute({ name: 'Acme' });
     const project = createProject.execute({ clientId: client.id, name: 'Launch' });
-    startTimer.execute({ projectId: project.id, note: 'First session' });
+    const task = new CreateTask(clients, projects, tasks, clock, generatedIds).execute({
+      projectId: project.id,
+      name: 'Design kickoff',
+    });
+    startTimer.execute({ projectId: project.id, taskId: task.id, note: 'First session' });
 
     const recoveredState = new GetTrackerState(
       workers,
       clients,
       projects,
+      tasks,
       entries,
       clock,
     ).execute();
     expect(recoveredState.activeEntry?.projectName).toBe('Launch');
+    expect(recoveredState.activeEntry?.taskName).toBe('Design kickoff');
     expect(projects.getById(project.id)?.status).toBe('in_progress');
+    expect(tasks.getById(task.id)?.status).toBe('in_progress');
 
     clock.set('2026-09-15T11:00:00.000Z');
     stopTimer.execute();
@@ -298,12 +309,30 @@ describe('first tracked session', () => {
       workers,
       clients,
       projects,
+      tasks,
       entries,
       clock,
     ).execute();
     expect(completedState.activeEntry).toBeNull();
     expect(completedState.todayEntries).toHaveLength(1);
     expect(completedState.todayEntries[0]?.rawDurationSeconds).toBe(3600);
+    clients.setArchivedAt(client.id, '2026-09-15T11:00:00.000Z', '2026-09-15T11:00:00.000Z');
+    projects.setArchivedAt(project.id, '2026-09-15T11:00:00.000Z', '2026-09-15T11:00:00.000Z');
+    tasks.setArchivedAt(task.id, '2026-09-15T11:00:00.000Z', '2026-09-15T11:00:00.000Z');
+    const archivedHistory = new GetTrackerState(
+      workers,
+      clients,
+      projects,
+      tasks,
+      entries,
+      clock,
+    ).execute();
+    expect(archivedHistory.todayEntries[0]).toMatchObject({
+      clientName: 'Acme',
+      projectName: 'Launch',
+      taskName: 'Design kickoff',
+    });
+    expect(archivedHistory.projects[0]?.archivedAt).not.toBeNull();
     expect(completedState.todayTotals).toEqual({
       trackedSeconds: 3600,
       billableSeconds: 3600,
@@ -328,6 +357,7 @@ describe('manual time entries and corrections', () => {
     const workers = new SqliteWorkerRepository(db);
     const clients = new SqliteClientRepository(db);
     const projects = new SqliteProjectRepository(db);
+    const tasks = new SqliteTaskRepository(db);
     const billingTerms = new SqliteBillingTermRepository(db);
     const entries = new SqliteTimeEntryRepository(db);
     const settings = new SqliteSettingsRepository(db);
@@ -350,6 +380,7 @@ describe('manual time entries and corrections', () => {
       workers,
       clients,
       projects,
+      tasks,
       billingTerms,
       entries,
       settings,
@@ -430,6 +461,7 @@ describe('timer switching and lifecycle recovery', () => {
     const workers = new SqliteWorkerRepository(db);
     const clients = new SqliteClientRepository(db);
     const projects = new SqliteProjectRepository(db);
+    const tasks = new SqliteTaskRepository(db);
     const billingTerms = new SqliteBillingTermRepository(db);
     const entries = new SqliteTimeEntryRepository(db);
     const settings = new SqliteSettingsRepository(db);
@@ -456,6 +488,7 @@ describe('timer switching and lifecycle recovery', () => {
       workers,
       clients,
       projects,
+      tasks,
       billingTerms,
       entries,
       settings,
@@ -528,6 +561,7 @@ describe('daily history', () => {
     const workers = new SqliteWorkerRepository(db);
     const clients = new SqliteClientRepository(db);
     const projects = new SqliteProjectRepository(db);
+    const tasks = new SqliteTaskRepository(db);
     const billingTerms = new SqliteBillingTermRepository(db);
     const entries = new SqliteTimeEntryRepository(db);
     const settings = new SqliteSettingsRepository(db);
@@ -551,6 +585,7 @@ describe('daily history', () => {
       workers,
       clients,
       projects,
+      tasks,
       billingTerms,
       entries,
       settings,

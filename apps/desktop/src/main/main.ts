@@ -7,19 +7,35 @@ import {
   CreateManualTimeEntry,
   CreateClient,
   CreateProject,
+  CreateTask,
   GetBootstrapState,
   GetDailyHistory,
   GetTrackerState,
   EditTimeEntry,
   MonitorActiveTimer,
+  RestoreClient,
+  RestoreProject,
+  RestoreTask,
+  SetClientArchived,
+  SetProjectArchived,
+  SetProjectStatus,
+  SetTaskArchived,
+  SetTaskStatus,
   StartTimer,
   StopTimer,
   SwitchTimer,
+  UpdateClient,
+  UpdateProject,
+  UpdateTask,
 } from '@obt/application';
 import type {
   CompleteOnboardingInput,
   CreateClientInput,
   CreateProjectInput,
+  CreateTaskInput,
+  EditEntityInput,
+  EntityArchiveInput,
+  SetEntityStatusInput,
   StartTimerInput,
   ManualTimeEntryInput,
   EditTimeEntryInput,
@@ -31,6 +47,7 @@ import {
   SqliteBillingTermRepository,
   SqliteClientRepository,
   SqliteProjectRepository,
+  SqliteTaskRepository,
   SqliteSettingsRepository,
   SqliteTimeEntryRepository,
   SqliteUnitOfWork,
@@ -144,6 +161,7 @@ async function start(): Promise<void> {
   const workers = new SqliteWorkerRepository(db);
   const clients = new SqliteClientRepository(db);
   const projects = new SqliteProjectRepository(db);
+  const tasks = new SqliteTaskRepository(db);
   const billingTerms = new SqliteBillingTermRepository(db);
   const entries = new SqliteTimeEntryRepository(db);
   const settings = new SqliteSettingsRepository(db);
@@ -153,14 +171,27 @@ async function start(): Promise<void> {
   const timeZone = new SystemTimeZoneProvider();
   const getBootstrapState = new GetBootstrapState(workers, settings);
   const completeOnboarding = new CompleteOnboarding(workers, settings, unitOfWork, clock, ids);
-  const getTrackerState = new GetTrackerState(workers, clients, projects, entries, clock);
+  const getTrackerState = new GetTrackerState(workers, clients, projects, tasks, entries, clock);
   const getDailyHistory = new GetDailyHistory(workers, entries, timeZone);
   const createClient = new CreateClient(clients, billingTerms, settings, unitOfWork, clock, ids);
   const createProject = new CreateProject(clients, projects, clock, ids);
+  const createTask = new CreateTask(clients, projects, tasks, clock, ids);
+  const updateClient = new UpdateClient(clients, clock);
+  const updateProject = new UpdateProject(projects, clock);
+  const updateTask = new UpdateTask(tasks, clock);
+  const setClientArchived = new SetClientArchived(workers, clients, entries, clock);
+  const restoreClient = new RestoreClient(clients, clock);
+  const setProjectArchived = new SetProjectArchived(workers, projects, entries, clock);
+  const restoreProject = new RestoreProject(clients, projects, clock);
+  const setTaskArchived = new SetTaskArchived(workers, tasks, entries, clock);
+  const restoreTask = new RestoreTask(clients, projects, tasks, clock);
+  const setProjectStatus = new SetProjectStatus(workers, projects, entries, clock);
+  const setTaskStatus = new SetTaskStatus(workers, clients, projects, tasks, entries, clock);
   const startTimer = new StartTimer(
     workers,
     clients,
     projects,
+    tasks,
     billingTerms,
     entries,
     settings,
@@ -191,6 +222,7 @@ async function start(): Promise<void> {
     workers,
     clients,
     projects,
+    tasks,
     billingTerms,
     entries,
     settings,
@@ -215,6 +247,54 @@ async function start(): Promise<void> {
   });
   ipcMain.handle(IPC.projectCreate, (_event, input: unknown) => {
     createProject.execute(input as CreateProjectInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.taskCreate, (_event, input: unknown) => {
+    createTask.execute(input as CreateTaskInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.clientUpdate, (_event, input: unknown) => {
+    updateClient.execute(input as EditEntityInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.clientArchive, (_event, input: unknown) => {
+    setClientArchived.execute(input as EntityArchiveInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.clientRestore, (_event, input: unknown) => {
+    restoreClient.execute(input as EntityArchiveInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.projectUpdate, (_event, input: unknown) => {
+    updateProject.execute(input as EditEntityInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.projectStatus, (_event, input: unknown) => {
+    setProjectStatus.execute(input as SetEntityStatusInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.projectArchive, (_event, input: unknown) => {
+    setProjectArchived.execute(input as EntityArchiveInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.projectRestore, (_event, input: unknown) => {
+    restoreProject.execute(input as EntityArchiveInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.taskUpdate, (_event, input: unknown) => {
+    updateTask.execute(input as EditEntityInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.taskStatus, (_event, input: unknown) => {
+    setTaskStatus.execute(input as SetEntityStatusInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.taskArchive, (_event, input: unknown) => {
+    setTaskArchived.execute(input as EntityArchiveInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.taskRestore, (_event, input: unknown) => {
+    restoreTask.execute(input as EntityArchiveInput);
     return getTrackerState.execute();
   });
   ipcMain.handle(IPC.timerStart, (_event, input: unknown) => {

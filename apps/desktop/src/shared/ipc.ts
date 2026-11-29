@@ -8,6 +8,10 @@ import type {
   EditTimeEntryInput,
   DailyHistory,
   GetDailyHistoryInput,
+  CreateTaskInput,
+  EditEntityInput,
+  EntityArchiveInput,
+  SetEntityStatusInput,
   TrackerState,
 } from '@obt/application';
 
@@ -17,6 +21,18 @@ export const IPC = {
   trackerGet: 'tracker:get',
   clientCreate: 'client:create',
   projectCreate: 'project:create',
+  taskCreate: 'task:create',
+  clientUpdate: 'client:update',
+  clientArchive: 'client:archive',
+  clientRestore: 'client:restore',
+  projectUpdate: 'project:update',
+  projectStatus: 'project:status',
+  projectArchive: 'project:archive',
+  projectRestore: 'project:restore',
+  taskUpdate: 'task:update',
+  taskStatus: 'task:status',
+  taskArchive: 'task:archive',
+  taskRestore: 'task:restore',
   timerStart: 'timer:start',
   timerSwitch: 'timer:switch',
   timerStop: 'timer:stop',
@@ -32,6 +48,18 @@ export interface ObTrackerDesktopApi {
   getTrackerState(): Promise<TrackerState>;
   createClient(input: CreateClientInput): Promise<TrackerState>;
   createProject(input: CreateProjectInput): Promise<TrackerState>;
+  createTask(input: CreateTaskInput): Promise<TrackerState>;
+  updateClient(input: EditEntityInput): Promise<TrackerState>;
+  archiveClient(input: EntityArchiveInput): Promise<TrackerState>;
+  restoreClient(input: EntityArchiveInput): Promise<TrackerState>;
+  updateProject(input: EditEntityInput): Promise<TrackerState>;
+  setProjectStatus(input: SetEntityStatusInput): Promise<TrackerState>;
+  archiveProject(input: EntityArchiveInput): Promise<TrackerState>;
+  restoreProject(input: EntityArchiveInput): Promise<TrackerState>;
+  updateTask(input: EditEntityInput): Promise<TrackerState>;
+  setTaskStatus(input: SetEntityStatusInput): Promise<TrackerState>;
+  archiveTask(input: EntityArchiveInput): Promise<TrackerState>;
+  restoreTask(input: EntityArchiveInput): Promise<TrackerState>;
   startTimer(input: StartTimerInput): Promise<TrackerState>;
   switchTimer(input: StartTimerInput): Promise<TrackerState>;
   stopTimer(): Promise<TrackerState>;

@@ -16,6 +16,12 @@ Project and Task independently use `not_started`, `in_progress`, `completed`.
 
 Creation defaults to `not_started`. First valid tracking moves applicable `not_started` Task/Project to `in_progress`. Completion is always explicit. Tracking completed work requires explicit reopen to `in_progress`.
 
+Allowed transitions are `not_started → in_progress → completed`, with `completed → in_progress`
+for an explicit reopen; skipping directly from `not_started` to `completed` or resetting to
+`not_started` is invalid. Completing or archiving an entity with its timer running is rejected.
+Tasks can only be created and tracked under an active Client and Project. A Task is optional on a
+time entry, and every entry always retains its Client and Project references.
+
 ## Work type
 
 `billable`, `non_billable`, `learning`.
@@ -100,4 +106,9 @@ Fixed values are historical billing terms, not copied onto every time entry.
 
 ## Archive
 
-Archived Client/Project/Task remains historically resolvable but cannot start new tracking until explicitly restored.
+Archiving is soft: it preserves the Client/Project/Task rows and historical time-entry snapshots.
+Archived entities remain visible in history with their original names. They cannot be used for new
+tracking until restored. A Project can only be restored after its Client; a Task can only be
+restored after its Project and Client. Archiving a parent does not cascade to children; descendants
+remain stored and become usable again when the parent is restored. Active timers prevent archiving
+their Client, Project or Task.

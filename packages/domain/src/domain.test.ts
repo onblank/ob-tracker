@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   autoStopAt,
+  assertEntityStatusTransition,
   calculateClosedTimeEntry,
   calculateHourlyAmount,
   intervalsOverlap,
@@ -20,6 +21,19 @@ describe('work type', () => {
       'learning',
     );
     expect(resolveWorkType({ client: 'billable', project: null, task: null })).toBe('billable');
+  });
+});
+describe('entity lifecycle', () => {
+  it('allows progress, completion and explicit reopening but rejects resetting started work', () => {
+    expect(() => assertEntityStatusTransition('not_started', 'in_progress')).not.toThrow();
+    expect(() => assertEntityStatusTransition('in_progress', 'completed')).not.toThrow();
+    expect(() => assertEntityStatusTransition('completed', 'in_progress')).not.toThrow();
+    expect(() => assertEntityStatusTransition('in_progress', 'not_started')).toThrow(
+      /Cannot change status/,
+    );
+    expect(() => assertEntityStatusTransition('completed', 'not_started')).toThrow(
+      /Cannot change status/,
+    );
   });
 });
 describe('billing', () => {

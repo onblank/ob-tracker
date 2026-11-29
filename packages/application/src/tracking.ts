@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   calculateClosedTimeEntry,
   autoStopAt,
+  assertEntityStatusTransition,
   resolveEntryBillingTerm,
   resolveWorkType,
   shouldAutoStop,
@@ -22,6 +23,8 @@ import type {
   TimeEntryListItem,
   TimeEntryRepository,
   TimeZoneProvider,
+  Task,
+  TaskRepository,
   UnitOfWork,
   WorkerRepository,
 } from '@obt/contracts';
@@ -36,13 +39,30 @@ const createProjectSchema = z.object({
   name: z.string().trim().min(1).max(180),
   description: z.string().trim().max(2_000).default(''),
 });
+const createTaskSchema = z.object({
+  projectId: z.string().uuid(),
+  name: z.string().trim().min(1).max(180),
+  description: z.string().trim().max(2_000).default(''),
+});
+const entityEditSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string().trim().min(1).max(180),
+  description: z.string().trim().max(2_000).default(''),
+});
+const entityStatusSchema = z.object({
+  id: z.string().uuid(),
+  status: z.enum(['not_started', 'in_progress', 'completed']),
+});
+const entityArchiveSchema = z.object({ id: z.string().uuid() });
 
 const startTimerSchema = z.object({
   projectId: z.string().uuid(),
+  taskId: z.string().uuid().nullable().default(null),
   note: z.string().trim().max(2_000).default(''),
 });
 const manualTimeEntrySchema = z.object({
   projectId: z.string().uuid(),
+  taskId: z.string().uuid().nullable().default(null),
   startedAt: z.string().datetime({ offset: true }),
   endedAt: z.string().datetime({ offset: true }),
   note: z.string().trim().max(2_000).default(''),
@@ -68,6 +88,10 @@ const localDateSchema = z
 
 export type CreateClientInput = z.input<typeof createClientSchema>;
 export type CreateProjectInput = z.input<typeof createProjectSchema>;
+export type CreateTaskInput = z.input<typeof createTaskSchema>;
+export type EditEntityInput = z.input<typeof entityEditSchema>;
+export type SetEntityStatusInput = z.input<typeof entityStatusSchema>;
+export type EntityArchiveInput = z.input<typeof entityArchiveSchema>;
 export type StartTimerInput = z.input<typeof startTimerSchema>;
 export type ManualTimeEntryInput = z.input<typeof manualTimeEntrySchema>;
 export type EditTimeEntryInput = z.input<typeof editTimeEntrySchema>;
@@ -83,6 +107,7 @@ export interface TodayTotals {
 export interface TrackerState {
   readonly clients: Client[];
   readonly projects: Project[];
+  readonly tasks: Task[];
   readonly activeEntry: TimeEntryListItem | null;
   readonly todayEntries: TimeEntryListItem[];
   readonly todayTotals: TodayTotals;
@@ -152,6 +177,7 @@ export class GetTrackerState {
     private readonly workers: WorkerRepository,
     private readonly clients: ClientRepository,
     private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
     private readonly entries: TimeEntryRepository,
     private readonly clock: Clock,
   ) {}
@@ -161,8 +187,9 @@ export class GetTrackerState {
     if (!worker) throw new Error('Complete onboarding before using the tracker.');
     const todayEntries = this.entries.listSince(worker.id, localStartOfDay(this.clock.now()));
     return {
-      clients: this.clients.listActive(),
-      projects: this.projects.listActive(),
+      clients: this.clients.listAll(),
+      projects: this.projects.listAll(),
+      tasks: this.tasks.listAll(),
       activeEntry: this.entries.getActive(worker.id),
       todayEntries,
       todayTotals: calculateTodayTotals(todayEntries),
@@ -294,11 +321,285 @@ export class CreateProject {
   }
 }
 
+export class CreateTask {
+  public constructor(
+    private readonly clients: ClientRepository,
+    private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
+    private readonly clock: Clock,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  public execute(rawInput: CreateTaskInput): Task {
+    const input = createTaskSchema.parse(rawInput);
+    const project = this.projects.getById(input.projectId);
+    if (!project || project.archivedAt !== null) throw new Error('Choose an active project.');
+    if (project.status === 'completed')
+      throw new Error('Reopen the completed project before adding tasks.');
+    const client = this.clients.getById(project.clientId);
+    if (!client || client.archivedAt !== null)
+      throw new Error('Restore the project client before adding tasks.');
+    const now = this.clock.now().toISOString();
+    const task: Task = {
+      id: this.ids.generate(),
+      projectId: project.id,
+      name: input.name,
+      description: input.description,
+      status: 'not_started',
+      colorHex: null,
+      workTypeOverride: null,
+      estimatedSeconds: null,
+      budgetAmountMinor: null,
+      budgetCurrencyCode: null,
+      createdAt: now,
+      updatedAt: now,
+      completedAt: null,
+      archivedAt: null,
+    };
+    this.tasks.create(task);
+    return task;
+  }
+}
+
+export class UpdateClient {
+  public constructor(
+    private readonly clients: ClientRepository,
+    private readonly clock: Clock,
+  ) {}
+
+  public execute(rawInput: EditEntityInput): void {
+    const input = entityEditSchema.parse(rawInput);
+    const client = this.clients.getById(input.id);
+    if (!client) throw new Error('Choose a client to edit.');
+    this.clients.update({
+      ...client,
+      name: input.name,
+      description: input.description,
+      updatedAt: this.clock.now().toISOString(),
+    });
+  }
+}
+
+export class UpdateProject {
+  public constructor(
+    private readonly projects: ProjectRepository,
+    private readonly clock: Clock,
+  ) {}
+
+  public execute(rawInput: EditEntityInput): void {
+    const input = entityEditSchema.parse(rawInput);
+    const project = this.projects.getById(input.id);
+    if (!project) throw new Error('Choose a project to edit.');
+    this.projects.update({
+      ...project,
+      name: input.name,
+      description: input.description,
+      updatedAt: this.clock.now().toISOString(),
+    });
+  }
+}
+
+export class UpdateTask {
+  public constructor(
+    private readonly tasks: TaskRepository,
+    private readonly clock: Clock,
+  ) {}
+
+  public execute(rawInput: EditEntityInput): void {
+    const input = entityEditSchema.parse(rawInput);
+    const task = this.tasks.getById(input.id);
+    if (!task) throw new Error('Choose a task to edit.');
+    this.tasks.update({
+      ...task,
+      name: input.name,
+      description: input.description,
+      updatedAt: this.clock.now().toISOString(),
+    });
+  }
+}
+
+export class SetProjectStatus {
+  public constructor(
+    private readonly workers: WorkerRepository,
+    private readonly projects: ProjectRepository,
+    private readonly entries: TimeEntryRepository,
+    private readonly clock: Clock,
+  ) {}
+
+  public execute(rawInput: SetEntityStatusInput): void {
+    const input = entityStatusSchema.parse(rawInput);
+    const project = this.projects.getById(input.id);
+    if (!project || project.archivedAt !== null) throw new Error('Choose an active project.');
+    assertEntityStatusTransition(project.status, input.status);
+    if (input.status === 'completed') {
+      const worker = this.workers.getLocal();
+      const active = worker ? this.entries.getActive(worker.id) : null;
+      if (active?.projectId === project.id)
+        throw new Error('Stop the active timer before completing this project.');
+    }
+    const now = this.clock.now().toISOString();
+    this.projects.setStatus(
+      project.id,
+      input.status,
+      input.status === 'completed' ? now : null,
+      now,
+    );
+  }
+}
+
+export class SetTaskStatus {
+  public constructor(
+    private readonly workers: WorkerRepository,
+    private readonly clients: ClientRepository,
+    private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
+    private readonly entries: TimeEntryRepository,
+    private readonly clock: Clock,
+  ) {}
+
+  public execute(rawInput: SetEntityStatusInput): void {
+    const input = entityStatusSchema.parse(rawInput);
+    const task = this.tasks.getById(input.id);
+    if (!task || task.archivedAt !== null) throw new Error('Choose an active task.');
+    const project = this.projects.getById(task.projectId);
+    const client = project ? this.clients.getById(project.clientId) : null;
+    if (
+      !project ||
+      project.archivedAt !== null ||
+      project.status === 'completed' ||
+      !client ||
+      client.archivedAt !== null
+    )
+      throw new Error('Restore the task project and client before changing task status.');
+    assertEntityStatusTransition(task.status, input.status);
+    if (input.status === 'completed') {
+      const worker = this.workers.getLocal();
+      const active = worker ? this.entries.getActive(worker.id) : null;
+      if (active?.taskId === task.id)
+        throw new Error('Stop the active timer before completing this task.');
+    }
+    const now = this.clock.now().toISOString();
+    this.tasks.setStatus(task.id, input.status, input.status === 'completed' ? now : null, now);
+  }
+}
+
+export class SetClientArchived {
+  public constructor(
+    private readonly workers: WorkerRepository,
+    private readonly clients: ClientRepository,
+    private readonly entries: TimeEntryRepository,
+    private readonly clock: Clock,
+  ) {}
+
+  public execute(rawInput: EntityArchiveInput): void {
+    const input = entityArchiveSchema.parse(rawInput);
+    const client = this.clients.getById(input.id);
+    if (!client) throw new Error('Choose a client to archive.');
+    if (client.archivedAt !== null) return;
+    const worker = this.workers.getLocal();
+    if (worker && this.entries.getActive(worker.id)?.clientId === client.id)
+      throw new Error('Stop the active timer before archiving this client.');
+    const now = this.clock.now().toISOString();
+    this.clients.setArchivedAt(client.id, now, now);
+  }
+}
+
+export class RestoreClient {
+  public constructor(
+    private readonly clients: ClientRepository,
+    private readonly clock: Clock,
+  ) {}
+  public execute(rawInput: EntityArchiveInput): void {
+    const input = entityArchiveSchema.parse(rawInput);
+    const client = this.clients.getById(input.id);
+    if (!client) throw new Error('Choose a client to restore.');
+    if (client.archivedAt === null) return;
+    this.clients.setArchivedAt(client.id, null, this.clock.now().toISOString());
+  }
+}
+
+export class SetProjectArchived {
+  public constructor(
+    private readonly workers: WorkerRepository,
+    private readonly projects: ProjectRepository,
+    private readonly entries: TimeEntryRepository,
+    private readonly clock: Clock,
+  ) {}
+  public execute(rawInput: EntityArchiveInput): void {
+    const input = entityArchiveSchema.parse(rawInput);
+    const project = this.projects.getById(input.id);
+    if (!project) throw new Error('Choose a project to archive.');
+    if (project.archivedAt !== null) return;
+    const worker = this.workers.getLocal();
+    if (worker && this.entries.getActive(worker.id)?.projectId === project.id)
+      throw new Error('Stop the active timer before archiving this project.');
+    const now = this.clock.now().toISOString();
+    this.projects.setArchivedAt(project.id, now, now);
+  }
+}
+
+export class RestoreProject {
+  public constructor(
+    private readonly clients: ClientRepository,
+    private readonly projects: ProjectRepository,
+    private readonly clock: Clock,
+  ) {}
+  public execute(rawInput: EntityArchiveInput): void {
+    const input = entityArchiveSchema.parse(rawInput);
+    const project = this.projects.getById(input.id);
+    if (!project) throw new Error('Choose a project to restore.');
+    const client = this.clients.getById(project.clientId);
+    if (!client || client.archivedAt !== null) throw new Error('Restore the project client first.');
+    const now = this.clock.now().toISOString();
+    this.projects.setArchivedAt(project.id, null, now);
+  }
+}
+
+export class SetTaskArchived {
+  public constructor(
+    private readonly workers: WorkerRepository,
+    private readonly tasks: TaskRepository,
+    private readonly entries: TimeEntryRepository,
+    private readonly clock: Clock,
+  ) {}
+  public execute(rawInput: EntityArchiveInput): void {
+    const input = entityArchiveSchema.parse(rawInput);
+    const task = this.tasks.getById(input.id);
+    if (!task) throw new Error('Choose a task to archive.');
+    if (task.archivedAt !== null) return;
+    const worker = this.workers.getLocal();
+    if (worker && this.entries.getActive(worker.id)?.taskId === task.id)
+      throw new Error('Stop the active timer before archiving this task.');
+    const now = this.clock.now().toISOString();
+    this.tasks.setArchivedAt(task.id, now, now);
+  }
+}
+
+export class RestoreTask {
+  public constructor(
+    private readonly clients: ClientRepository,
+    private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
+    private readonly clock: Clock,
+  ) {}
+  public execute(rawInput: EntityArchiveInput): void {
+    const input = entityArchiveSchema.parse(rawInput);
+    const task = this.tasks.getById(input.id);
+    if (!task) throw new Error('Choose a task to restore.');
+    const project = this.projects.getById(task.projectId);
+    const client = project ? this.clients.getById(project.clientId) : null;
+    if (!project || project.archivedAt !== null || !client || client.archivedAt !== null)
+      throw new Error('Restore the task project and client first.');
+    this.tasks.setArchivedAt(task.id, null, this.clock.now().toISOString());
+  }
+}
+
 export class StartTimer {
   public constructor(
     private readonly workers: WorkerRepository,
     private readonly clients: ClientRepository,
     private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
     private readonly billingTerms: BillingTermRepository,
     private readonly entries: TimeEntryRepository,
     private readonly settings: SettingsRepository,
@@ -325,6 +626,11 @@ export class StartTimer {
     const client = this.clients.getById(project.clientId);
     if (!client || client.archivedAt !== null)
       throw new Error('The project client is archived or unavailable.');
+    const task = input.taskId ? this.tasks.getById(input.taskId) : null;
+    if (input.taskId && (!task || task.projectId !== project.id || task.archivedAt !== null))
+      throw new Error('Choose an active task belonging to the selected project.');
+    if (task?.status === 'completed')
+      throw new Error('Reopen the completed task before tracking time.');
 
     const now = this.clock.now().toISOString();
     const zone = this.timeZone.current();
@@ -342,7 +648,7 @@ export class StartTimer {
       workerId: worker.id,
       clientId: client.id,
       projectId: project.id,
-      taskId: null,
+      taskId: task?.id ?? null,
       startedAt: now,
       endedAt: null,
       startedTimezone: zone.timeZone,
@@ -355,6 +661,7 @@ export class StartTimer {
       workTypeSnapshot: resolveWorkType({
         client: client.workType,
         project: project.workTypeOverride,
+        task: task?.workTypeOverride ?? null,
       }),
       billingModelSnapshot: billingModel,
       billingTermIdSnapshot: effectiveTerm?.id ?? null,
@@ -375,6 +682,7 @@ export class StartTimer {
         this.entries.close(closeEntryInput(active, new Date(now), this.timeZone, 'switch_task'));
       this.entries.create(entry);
       if (project.status === 'not_started') this.projects.markInProgress(project.id, now);
+      if (task?.status === 'not_started') this.tasks.markInProgress(task.id, now);
       return entry;
     });
   }
@@ -513,6 +821,7 @@ export class CreateManualTimeEntry {
     private readonly workers: WorkerRepository,
     private readonly clients: ClientRepository,
     private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
     private readonly billingTerms: BillingTermRepository,
     private readonly entries: TimeEntryRepository,
     private readonly settings: SettingsRepository,
@@ -535,6 +844,11 @@ export class CreateManualTimeEntry {
     const client = this.clients.getById(project.clientId);
     if (!client || client.archivedAt !== null)
       throw new Error('The project client is archived or unavailable.');
+    const task = input.taskId ? this.tasks.getById(input.taskId) : null;
+    if (input.taskId && (!task || task.projectId !== project.id || task.archivedAt !== null))
+      throw new Error('Choose an active task belonging to the selected project.');
+    if (task?.status === 'completed')
+      throw new Error('Reopen the completed task before tracking time.');
     const settings = this.settings.get();
     const now = this.clock.now();
     const { started, ended } = validateEntryTimes({
@@ -557,7 +871,11 @@ export class CreateManualTimeEntry {
     const calculated = calculateClosedTimeEntry({
       startedAtMs: started.getTime(),
       endedAtMs: ended.getTime(),
-      workType: resolveWorkType({ client: client.workType, project: project.workTypeOverride }),
+      workType: resolveWorkType({
+        client: client.workType,
+        project: project.workTypeOverride,
+        task: task?.workTypeOverride ?? null,
+      }),
       billingModel,
       hourlyRateMinor: billingModel === 'hourly' ? (effectiveTerm?.hourlyRateMinor ?? null) : null,
       currencyCode: billingModel === 'none' ? null : (effectiveTerm?.currencyCode ?? null),
@@ -571,7 +889,7 @@ export class CreateManualTimeEntry {
       workerId: worker.id,
       clientId: client.id,
       projectId: project.id,
-      taskId: null,
+      taskId: task?.id ?? null,
       startedAt,
       endedAt,
       startedTimezone: zone,
@@ -584,6 +902,7 @@ export class CreateManualTimeEntry {
       workTypeSnapshot: resolveWorkType({
         client: client.workType,
         project: project.workTypeOverride,
+        task: task?.workTypeOverride ?? null,
       }),
       billingModelSnapshot: billingModel,
       billingTermIdSnapshot: effectiveTerm?.id ?? null,
@@ -599,6 +918,7 @@ export class CreateManualTimeEntry {
     return this.unitOfWork.transaction(() => {
       this.entries.create(entry);
       if (project.status === 'not_started') this.projects.markInProgress(project.id, createdAt);
+      if (task?.status === 'not_started') this.tasks.markInProgress(task.id, createdAt);
       return entry;
     });
   }

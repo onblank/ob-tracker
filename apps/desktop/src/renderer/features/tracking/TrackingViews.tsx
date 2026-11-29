@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { DailyHistory, TrackerState } from '@obt/application';
+import type { EntityStatus } from '@obt/domain';
 
 export function formatDuration(totalSeconds: number): string {
   const safeSeconds = Math.max(0, Math.floor(totalSeconds));
@@ -80,13 +81,22 @@ export function ClientsView({
   tracker,
   busy,
   onCreate,
+  onUpdate,
+  onArchive,
+  onRestore,
 }: {
   tracker: TrackerState;
   busy: boolean;
   onCreate(input: { name: string; description: string }): Promise<void>;
+  onUpdate(input: { id: string; name: string; description: string }): Promise<boolean>;
+  onArchive(id: string): Promise<boolean>;
+  onRestore(id: string): Promise<boolean>;
 }) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDescription, setEditDescription] = useState('');
   async function submit(event: FormEvent) {
     event.preventDefault();
     await onCreate({ name, description });
@@ -101,7 +111,9 @@ export function ClientsView({
             <span className="eyebrow">WORKSPACE</span>
             <h2>Clients</h2>
           </div>
-          <span className="count-badge">{tracker.clients.length}</span>
+          <span className="count-badge">
+            {tracker.clients.filter((client) => !client.archivedAt).length}
+          </span>
         </div>
         {tracker.clients.length === 0 ? (
           <EmptyState
@@ -110,15 +122,109 @@ export function ClientsView({
           />
         ) : (
           <div className="entity-list">
-            {tracker.clients.map((client) => (
-              <article className="entity-row" key={client.id}>
-                <span className="entity-dot" />
-                <div>
-                  <strong>{client.name}</strong>
-                  <p>{client.description || `${client.workType.replace('_', '-')} work`}</p>
-                </div>
-              </article>
-            ))}
+            {tracker.clients.map((client) => {
+              const editing = editingId === client.id;
+              return (
+                <article
+                  className={`entity-row ${client.archivedAt ? 'entity-row--archived' : ''}`}
+                  key={client.id}
+                >
+                  <span className="entity-dot" />
+                  {editing ? (
+                    <div className="entity-edit-fields">
+                      <input
+                        aria-label="Client name"
+                        maxLength={180}
+                        value={editName}
+                        onChange={(event) => setEditName(event.target.value)}
+                      />
+                      <input
+                        aria-label="Client description"
+                        maxLength={2000}
+                        value={editDescription}
+                        onChange={(event) => setEditDescription(event.target.value)}
+                      />
+                    </div>
+                  ) : (
+                    <div className="entity-row-content">
+                      <strong>{client.name}</strong>
+                      <p>{client.description || `${client.workType.replace('_', '-')} work`}</p>
+                      {client.archivedAt && <small>Archived</small>}
+                    </div>
+                  )}
+                  <div className="entity-row-actions">
+                    {editing ? (
+                      <>
+                        <button
+                          className="text-button"
+                          disabled={busy || !editName.trim()}
+                          onClick={async () => {
+                            if (
+                              await onUpdate({
+                                id: client.id,
+                                name: editName,
+                                description: editDescription,
+                              })
+                            )
+                              setEditingId(null);
+                          }}
+                          type="button"
+                        >
+                          Save
+                        </button>
+                        <button
+                          className="text-button"
+                          onClick={() => setEditingId(null)}
+                          type="button"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          className="text-button"
+                          onClick={() => {
+                            setEditingId(client.id);
+                            setEditName(client.name);
+                            setEditDescription(client.description);
+                          }}
+                          type="button"
+                        >
+                          Edit
+                        </button>
+                        {client.archivedAt ? (
+                          <button
+                            className="text-button"
+                            disabled={busy}
+                            onClick={() => void onRestore(client.id)}
+                            type="button"
+                          >
+                            Restore
+                          </button>
+                        ) : (
+                          <button
+                            className="text-button"
+                            disabled={busy}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Archive ${client.name}? Existing time entries will remain available.`,
+                                )
+                              )
+                                void onArchive(client.id);
+                            }}
+                            type="button"
+                          >
+                            Archive
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </section>
@@ -162,14 +268,26 @@ export function ProjectsView({
   tracker,
   busy,
   onCreate,
+  onUpdate,
+  onSetStatus,
+  onArchive,
+  onRestore,
 }: {
   tracker: TrackerState;
   busy: boolean;
   onCreate(input: { clientId: string; name: string; description: string }): Promise<void>;
+  onUpdate(input: { id: string; name: string; description: string }): Promise<boolean>;
+  onSetStatus(input: { id: string; status: EntityStatus }): Promise<boolean>;
+  onArchive(id: string): Promise<boolean>;
+  onRestore(id: string): Promise<boolean>;
 }) {
-  const [clientId, setClientId] = useState(tracker.clients[0]?.id ?? '');
+  const activeClients = tracker.clients.filter((client) => client.archivedAt === null);
+  const [clientId, setClientId] = useState(activeClients[0]?.id ?? '');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDescription, setEditDescription] = useState('');
   const clientsById = useMemo(
     () => new Map(tracker.clients.map((client) => [client.id, client])),
     [tracker.clients],
@@ -188,7 +306,9 @@ export function ProjectsView({
             <span className="eyebrow">WORKSPACE</span>
             <h2>Projects</h2>
           </div>
-          <span className="count-badge">{tracker.projects.length}</span>
+          <span className="count-badge">
+            {tracker.projects.filter((project) => !project.archivedAt).length}
+          </span>
         </div>
         {tracker.projects.length === 0 ? (
           <EmptyState
@@ -197,17 +317,136 @@ export function ProjectsView({
           />
         ) : (
           <div className="entity-list">
-            {tracker.projects.map((project) => (
-              <article className="entity-row" key={project.id}>
-                <span className={`status-dot status-${project.status}`} />
-                <div>
-                  <strong>{project.name}</strong>
-                  <p>
-                    {clientsById.get(project.clientId)?.name} · {project.status.replace('_', ' ')}
-                  </p>
-                </div>
-              </article>
-            ))}
+            {tracker.projects.map((project) => {
+              const editing = editingId === project.id;
+              const active =
+                project.archivedAt === null &&
+                clientsById.get(project.clientId)?.archivedAt === null;
+              return (
+                <article
+                  className={`entity-row ${active ? '' : 'entity-row--archived'}`}
+                  key={project.id}
+                >
+                  <span className={`status-dot status-${project.status}`} />
+                  {editing ? (
+                    <div className="entity-edit-fields">
+                      <input
+                        aria-label="Project name"
+                        maxLength={180}
+                        value={editName}
+                        onChange={(event) => setEditName(event.target.value)}
+                      />
+                      <input
+                        aria-label="Project description"
+                        maxLength={2000}
+                        value={editDescription}
+                        onChange={(event) => setEditDescription(event.target.value)}
+                      />
+                    </div>
+                  ) : (
+                    <div className="entity-row-content">
+                      <strong>{project.name}</strong>
+                      <p>
+                        {clientsById.get(project.clientId)?.name} ·{' '}
+                        {project.status.replace('_', ' ')}
+                      </p>
+                      {!active && (
+                        <small>{project.archivedAt ? 'Archived' : 'Client archived'}</small>
+                      )}
+                    </div>
+                  )}
+                  <div className="entity-row-actions">
+                    {editing ? (
+                      <>
+                        <button
+                          className="text-button"
+                          disabled={busy || !editName.trim()}
+                          onClick={async () => {
+                            if (
+                              await onUpdate({
+                                id: project.id,
+                                name: editName,
+                                description: editDescription,
+                              })
+                            )
+                              setEditingId(null);
+                          }}
+                          type="button"
+                        >
+                          Save
+                        </button>
+                        <button
+                          className="text-button"
+                          onClick={() => setEditingId(null)}
+                          type="button"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {active && (
+                          <select
+                            aria-label={`${project.name} status`}
+                            value={project.status}
+                            onChange={(event) =>
+                              void onSetStatus({
+                                id: project.id,
+                                status: event.target.value as EntityStatus,
+                              })
+                            }
+                            disabled={busy}
+                          >
+                            <option value="not_started">Not started</option>
+                            <option value="in_progress">In progress</option>
+                            <option value="completed">Completed</option>
+                          </select>
+                        )}
+                        <button
+                          className="text-button"
+                          onClick={() => {
+                            setEditingId(project.id);
+                            setEditName(project.name);
+                            setEditDescription(project.description);
+                          }}
+                          type="button"
+                        >
+                          Edit
+                        </button>
+                        {project.archivedAt ? (
+                          <button
+                            className="text-button"
+                            disabled={
+                              busy || clientsById.get(project.clientId)?.archivedAt !== null
+                            }
+                            onClick={() => void onRestore(project.id)}
+                            type="button"
+                          >
+                            Restore
+                          </button>
+                        ) : (
+                          <button
+                            className="text-button"
+                            disabled={busy}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Archive ${project.name}? Existing time entries will remain available.`,
+                                )
+                              )
+                                void onArchive(project.id);
+                            }}
+                            type="button"
+                          >
+                            Archive
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </section>
@@ -220,7 +459,7 @@ export function ProjectsView({
         <span className="eyebrow">NEW PROJECT</span>
         <h2>Create a project</h2>
         <p>Projects are the minimum tracking target in OB-Tracker.</p>
-        {tracker.clients.length === 0 ? (
+        {activeClients.length === 0 ? (
           <EmptyState
             title="Create a client first"
             text="A project cannot exist without a client."
@@ -234,7 +473,7 @@ export function ProjectsView({
                 value={clientId}
                 onChange={(event) => setClientId(event.target.value)}
               >
-                {tracker.clients.map((client) => (
+                {activeClients.map((client) => (
                   <option key={client.id} value={client.id}>
                     {client.name}
                   </option>
@@ -270,6 +509,264 @@ export function ProjectsView({
   );
 }
 
+export function TasksView({
+  tracker,
+  busy,
+  onCreate,
+  onUpdate,
+  onSetStatus,
+  onArchive,
+  onRestore,
+}: {
+  tracker: TrackerState;
+  busy: boolean;
+  onCreate(input: { projectId: string; name: string; description: string }): Promise<void>;
+  onUpdate(input: { id: string; name: string; description: string }): Promise<boolean>;
+  onSetStatus(input: { id: string; status: EntityStatus }): Promise<boolean>;
+  onArchive(id: string): Promise<boolean>;
+  onRestore(id: string): Promise<boolean>;
+}) {
+  const clientsById = useMemo(
+    () => new Map(tracker.clients.map((client) => [client.id, client])),
+    [tracker.clients],
+  );
+  const projectsById = useMemo(
+    () => new Map(tracker.projects.map((project) => [project.id, project])),
+    [tracker.projects],
+  );
+  const eligibleProjects = tracker.projects.filter(
+    (project) =>
+      project.archivedAt === null &&
+      project.status !== 'completed' &&
+      clientsById.get(project.clientId)?.archivedAt === null,
+  );
+  const [projectId, setProjectId] = useState(eligibleProjects[0]?.id ?? '');
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    await onCreate({ projectId, name, description });
+    setName('');
+    setDescription('');
+  }
+  return (
+    <div className="split-view">
+      <section className="data-card">
+        <div className="section-heading">
+          <div>
+            <span className="eyebrow">WORKSPACE</span>
+            <h2>Tasks</h2>
+          </div>
+          <span className="count-badge">
+            {tracker.tasks.filter((task) => task.archivedAt === null).length}
+          </span>
+        </div>
+        {tracker.tasks.length === 0 ? (
+          <EmptyState
+            title="No tasks yet"
+            text="Tasks are optional. Add one when you want more detail in your time entries."
+          />
+        ) : (
+          <div className="entity-list">
+            {tracker.tasks.map((task) => {
+              const project = projectsById.get(task.projectId);
+              const client = project ? clientsById.get(project.clientId) : null;
+              const active =
+                task.archivedAt === null &&
+                project?.archivedAt === null &&
+                project.status !== 'completed' &&
+                client?.archivedAt === null;
+              const editing = editingId === task.id;
+              return (
+                <article
+                  className={`entity-row ${active ? '' : 'entity-row--archived'}`}
+                  key={task.id}
+                >
+                  <span className={`status-dot status-${task.status}`} />
+                  {editing ? (
+                    <div className="entity-edit-fields">
+                      <input
+                        aria-label="Task name"
+                        maxLength={180}
+                        value={editName}
+                        onChange={(event) => setEditName(event.target.value)}
+                      />
+                      <input
+                        aria-label="Task description"
+                        maxLength={2000}
+                        value={editDescription}
+                        onChange={(event) => setEditDescription(event.target.value)}
+                      />
+                    </div>
+                  ) : (
+                    <div className="entity-row-content">
+                      <strong>{task.name}</strong>
+                      <p>
+                        {client?.name ?? 'Unknown client'} · {project?.name ?? 'Unknown project'} ·{' '}
+                        {task.status.replace('_', ' ')}
+                      </p>
+                      {task.description && <p>{task.description}</p>}
+                      {!active && (
+                        <small>
+                          {task.archivedAt ? 'Archived' : 'Parent project or client inactive'}
+                        </small>
+                      )}
+                    </div>
+                  )}
+                  <div className="entity-row-actions">
+                    {editing ? (
+                      <>
+                        <button
+                          className="text-button"
+                          disabled={busy || !editName.trim()}
+                          onClick={async () => {
+                            if (
+                              await onUpdate({
+                                id: task.id,
+                                name: editName,
+                                description: editDescription,
+                              })
+                            )
+                              setEditingId(null);
+                          }}
+                          type="button"
+                        >
+                          Save
+                        </button>
+                        <button
+                          className="text-button"
+                          onClick={() => setEditingId(null)}
+                          type="button"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {active && (
+                          <select
+                            aria-label={`${task.name} status`}
+                            value={task.status}
+                            onChange={(event) =>
+                              void onSetStatus({
+                                id: task.id,
+                                status: event.target.value as EntityStatus,
+                              })
+                            }
+                            disabled={busy}
+                          >
+                            <option value="not_started">Not started</option>
+                            <option value="in_progress">In progress</option>
+                            <option value="completed">Completed</option>
+                          </select>
+                        )}
+                        <button
+                          className="text-button"
+                          onClick={() => {
+                            setEditingId(task.id);
+                            setEditName(task.name);
+                            setEditDescription(task.description);
+                          }}
+                          type="button"
+                        >
+                          Edit
+                        </button>
+                        {task.archivedAt ? (
+                          <button
+                            className="text-button"
+                            disabled={
+                              busy ||
+                              !project ||
+                              project.archivedAt !== null ||
+                              client?.archivedAt !== null
+                            }
+                            onClick={() => void onRestore(task.id)}
+                            type="button"
+                          >
+                            Restore
+                          </button>
+                        ) : (
+                          <button
+                            className="text-button"
+                            disabled={busy}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Archive ${task.name}? Existing time entries will remain available.`,
+                                )
+                              )
+                                void onArchive(task.id);
+                            }}
+                            type="button"
+                          >
+                            Archive
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+      <form className="side-form" onSubmit={(event) => void submit(event)}>
+        <span className="eyebrow">NEW TASK</span>
+        <h2>Create a task</h2>
+        <p>Tasks are optional; time entries always retain their Client and Project.</p>
+        {eligibleProjects.length === 0 ? (
+          <EmptyState
+            title="Create an active project first"
+            text="Tasks can be added to active projects only."
+          />
+        ) : (
+          <>
+            <label>
+              Project
+              <select
+                required
+                value={projectId}
+                onChange={(event) => setProjectId(event.target.value)}
+              >
+                {eligibleProjects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {clientsById.get(project.clientId)?.name} · {project.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Name
+              <input
+                required
+                maxLength={180}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Prepare first draft"
+              />
+            </label>
+            <label>
+              Description <small>(optional)</small>
+              <input
+                maxLength={2000}
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+              />
+            </label>
+            <button className="primary-button" disabled={busy || !projectId} type="submit">
+              {busy ? 'Saving…' : 'Create task'}
+            </button>
+          </>
+        )}
+      </form>
+    </div>
+  );
+}
+
 export function TimerView({
   tracker,
   busy,
@@ -280,18 +777,28 @@ export function TimerView({
 }: {
   tracker: TrackerState;
   busy: boolean;
-  onStart(input: { projectId: string; note: string }): Promise<void>;
-  onSwitch(input: { projectId: string; note: string }): Promise<void>;
+  onStart(input: { projectId: string; taskId: string | null; note: string }): Promise<void>;
+  onSwitch(input: { projectId: string; taskId: string | null; note: string }): Promise<void>;
   onStop(): Promise<void>;
   onOpenProjects(): void;
 }) {
-  const availableProjects = tracker.projects.filter((project) => project.status !== 'completed');
-  const [projectId, setProjectId] = useState(availableProjects[0]?.id ?? '');
-  const [note, setNote] = useState('');
-  const activeSeconds = useActiveDuration(tracker.activeEntry?.startedAt ?? null);
   const clientsById = useMemo(
     () => new Map(tracker.clients.map((client) => [client.id, client])),
     [tracker.clients],
+  );
+  const availableProjects = tracker.projects.filter(
+    (project) =>
+      project.status !== 'completed' &&
+      project.archivedAt === null &&
+      clientsById.get(project.clientId)?.archivedAt === null,
+  );
+  const [projectId, setProjectId] = useState(availableProjects[0]?.id ?? '');
+  const [taskId, setTaskId] = useState('');
+  const [note, setNote] = useState('');
+  const activeSeconds = useActiveDuration(tracker.activeEntry?.startedAt ?? null);
+  const availableTasks = tracker.tasks.filter(
+    (task) =>
+      task.projectId === projectId && task.archivedAt === null && task.status !== 'completed',
   );
   if (tracker.activeEntry)
     return (
@@ -302,6 +809,7 @@ export function TimerView({
           <h2>{tracker.activeEntry.projectName}</h2>
           <p>
             {tracker.activeEntry.clientName}
+            {tracker.activeEntry.taskName ? ` · ${tracker.activeEntry.taskName}` : ''}
             {tracker.activeEntry.note ? ` · ${tracker.activeEntry.note}` : ''}
           </p>
           <button
@@ -321,7 +829,7 @@ export function TimerView({
             event.preventDefault();
             if (!projectId || !window.confirm('Stop the current timer and start this one now?'))
               return;
-            void onSwitch({ projectId, note });
+            void onSwitch({ projectId, taskId: taskId || null, note });
           }}
         >
           <span className="eyebrow">SWITCH PROJECT</span>
@@ -329,10 +837,27 @@ export function TimerView({
           <p>The current entry will be closed and a new one will start at the same moment.</p>
           <label>
             Project
-            <select value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+            <select
+              value={projectId}
+              onChange={(event) => {
+                setProjectId(event.target.value);
+                setTaskId('');
+              }}
+            >
               {availableProjects.map((project) => (
                 <option key={project.id} value={project.id}>
                   {clientsById.get(project.clientId)?.name} · {project.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Task <small>(optional)</small>
+            <select value={taskId} onChange={(event) => setTaskId(event.target.value)}>
+              <option value="">No task</option>
+              {availableTasks.map((task) => (
+                <option key={task.id} value={task.id}>
+                  {task.name}
                 </option>
               ))}
             </select>
@@ -366,7 +891,7 @@ export function TimerView({
     );
   async function submit(event: FormEvent) {
     event.preventDefault();
-    await onStart({ projectId, note });
+    await onStart({ projectId, taskId: taskId || null, note });
     setNote('');
   }
   return (
@@ -381,10 +906,27 @@ export function TimerView({
       <h2>What are you working on?</h2>
       <label>
         Project
-        <select value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+        <select
+          value={projectId}
+          onChange={(event) => {
+            setProjectId(event.target.value);
+            setTaskId('');
+          }}
+        >
           {availableProjects.map((project) => (
             <option key={project.id} value={project.id}>
               {clientsById.get(project.clientId)?.name} · {project.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Task <small>(optional)</small>
+        <select value={taskId} onChange={(event) => setTaskId(event.target.value)}>
+          <option value="">No task</option>
+          {availableTasks.map((task) => (
+            <option key={task.id} value={task.id}>
+              {task.name}
             </option>
           ))}
         </select>
@@ -431,6 +973,7 @@ export function TimeEntriesView({
   busy: boolean;
   onCreate(input: {
     projectId: string;
+    taskId: string | null;
     startedAt: string;
     endedAt: string;
     note: string;
@@ -445,12 +988,23 @@ export function TimeEntriesView({
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [projectId, setProjectId] = useState(tracker.projects[0]?.id ?? '');
+  const [taskId, setTaskId] = useState('');
   const [startedAt, setStartedAt] = useState(() =>
     toLocalDateTimeValue(new Date(now.getTime() - 60 * 60 * 1000)),
   );
   const [endedAt, setEndedAt] = useState(() => toLocalDateTimeValue(now));
   const [note, setNote] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
+  const availableProjects = tracker.projects.filter(
+    (project) =>
+      project.archivedAt === null &&
+      project.status !== 'completed' &&
+      tracker.clients.find((client) => client.id === project.clientId)?.archivedAt === null,
+  );
+  const availableTasks = tracker.tasks.filter(
+    (task) =>
+      task.projectId === projectId && task.archivedAt === null && task.status !== 'completed',
+  );
 
   useEffect(() => {
     let current = true;
@@ -511,7 +1065,7 @@ export function TimeEntriesView({
       if (editedDate === selectedDate) setRefreshKey((value) => value + 1);
       else setSelectedDate(editedDate);
     } else {
-      const saved = await onCreate({ projectId, ...values });
+      const saved = await onCreate({ projectId, taskId: taskId || null, ...values });
       if (!saved) return;
       setRefreshKey((value) => value + 1);
     }
@@ -627,6 +1181,7 @@ export function TimeEntriesView({
                   <strong>{entry.projectName}</strong>
                   <p>
                     {entry.clientName}
+                    {entry.taskName ? ` · ${entry.taskName}` : ''}
                     {entry.note ? ` · ${entry.note}` : ''}
                   </p>
                   <span className="entry-source">
@@ -654,22 +1209,42 @@ export function TimeEntriesView({
           when correcting an entry.
         </p>
         {!editingId && (
-          <label>
-            Project
-            <select
-              required
-              value={projectId}
-              onChange={(event) => setProjectId(event.target.value)}
-              disabled={tracker.projects.length === 0}
-            >
-              {tracker.projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {tracker.clients.find((client) => client.id === project.clientId)?.name} ·{' '}
-                  {project.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <>
+            <label>
+              Project
+              <select
+                required
+                value={projectId}
+                onChange={(event) => {
+                  setProjectId(event.target.value);
+                  setTaskId('');
+                }}
+                disabled={availableProjects.length === 0}
+              >
+                {availableProjects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {tracker.clients.find((client) => client.id === project.clientId)?.name} ·{' '}
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Task <small>(optional)</small>
+              <select
+                value={taskId}
+                onChange={(event) => setTaskId(event.target.value)}
+                disabled={availableTasks.length === 0}
+              >
+                <option value="">No task</option>
+                {availableTasks.map((task) => (
+                  <option key={task.id} value={task.id}>
+                    {task.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
         )}
         <label>
           Start
@@ -712,7 +1287,7 @@ export function TimeEntriesView({
             Cancel edit
           </button>
         )}
-        {tracker.projects.length === 0 && !editingId && (
+        {availableProjects.length === 0 && !editingId && (
           <p>Create an active project before adding time.</p>
         )}
       </form>
@@ -733,6 +1308,7 @@ function EntryList({ entries }: { entries: TrackerState['todayEntries'] }) {
             <strong>{entry.projectName}</strong>
             <p>
               {entry.clientName}
+              {entry.taskName ? ` · ${entry.taskName}` : ''}
               {entry.note ? ` · ${entry.note}` : ''}
             </p>
           </div>

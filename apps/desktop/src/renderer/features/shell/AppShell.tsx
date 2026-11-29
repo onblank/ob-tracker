@@ -6,6 +6,7 @@ import {
   ClientsView,
   DashboardView,
   ProjectsView,
+  TasksView,
   TimeEntriesView,
   TimerView,
 } from '../tracking/TrackingViews';
@@ -71,6 +72,9 @@ export function AppShell({ state }: { state: BootstrapState }) {
           onCreate={async (input) => {
             await mutate(() => window.obTracker.createClient(input));
           }}
+          onUpdate={(input) => mutate(() => window.obTracker.updateClient(input))}
+          onArchive={(id) => mutate(() => window.obTracker.archiveClient({ id }))}
+          onRestore={(id) => mutate(() => window.obTracker.restoreClient({ id }))}
         />
       );
     if (active === 'Projects')
@@ -81,6 +85,24 @@ export function AppShell({ state }: { state: BootstrapState }) {
           onCreate={async (input) => {
             await mutate(() => window.obTracker.createProject(input));
           }}
+          onUpdate={(input) => mutate(() => window.obTracker.updateProject(input))}
+          onSetStatus={(input) => mutate(() => window.obTracker.setProjectStatus(input))}
+          onArchive={(id) => mutate(() => window.obTracker.archiveProject({ id }))}
+          onRestore={(id) => mutate(() => window.obTracker.restoreProject({ id }))}
+        />
+      );
+    if (active === 'Tasks')
+      return (
+        <TasksView
+          tracker={tracker}
+          busy={busy}
+          onCreate={async (input) => {
+            await mutate(() => window.obTracker.createTask(input));
+          }}
+          onUpdate={(input) => mutate(() => window.obTracker.updateTask(input))}
+          onSetStatus={(input) => mutate(() => window.obTracker.setTaskStatus(input))}
+          onArchive={(id) => mutate(() => window.obTracker.archiveTask({ id }))}
+          onRestore={(id) => mutate(() => window.obTracker.restoreTask({ id }))}
         />
       );
     if (active === 'Timer')
