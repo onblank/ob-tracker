@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-export function ImportExportView({ onImported }: { onImported: () => Promise<void> }) {
+export function ExportView() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -14,31 +14,6 @@ export function ImportExportView({ onImported }: { onImported: () => Promise<voi
       setMessage(saved ? 'Portable .obtracker archive exported.' : 'Export cancelled.');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not export portable data.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function importData() {
-    setBusy(true);
-    setMessage(null);
-    setError(null);
-    try {
-      const result = await window.obTracker.importPortableArchive();
-      if (!result) {
-        setMessage('Import cancelled.');
-      } else if (result.alreadyImported) {
-        setMessage(`${result.filename} was already imported; no records changed.`);
-      } else {
-        await onImported();
-        setMessage(
-          `Imported ${result.imported} records and skipped ${result.skipped} identical records from ${result.filename}.`,
-        );
-      }
-    } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : 'Import failed; no records were changed.',
-      );
     } finally {
       setBusy(false);
     }
@@ -61,14 +36,6 @@ export function ImportExportView({ onImported }: { onImported: () => Promise<voi
         <div className="backup-actions">
           <button className="primary-button" disabled={busy} onClick={() => void exportData()}>
             {busy ? 'Exporting…' : 'Export'}
-          </button>
-          <button
-            aria-label="Import .obtracker archive"
-            className="secondary-button"
-            disabled={busy}
-            onClick={() => void importData()}
-          >
-            Import
           </button>
         </div>
       </section>

@@ -28,7 +28,7 @@ Navigation areas:
 - Projects
 - Tasks
 - Reports
-- Import / Export
+- Export
 - Backups
 - Settings
 - About
@@ -65,10 +65,10 @@ Only the main process may access database or backup paths. Create snapshots with
 verify integrity before listing them as successful, and preserve a pre-restore copy before replacing
 the live database. Restores must validate the selected file and recover or roll back after interruption.
 
-The Import / Export screen handles the explicit `.obtracker` file flow through narrow preload APIs.
-The main process owns file dialogs and paths, validates and previews an archive before confirmation,
-and delegates persistence to the application use case and SQLite adapter. Successful imports refresh
-the renderer's tracker snapshot; local settings and favorites are not part of the interchange file.
+The Export screen handles `.obtracker` export through a narrow preload API. First-run onboarding
+offers archive import before a local Worker is created. The main process owns file dialogs and paths,
+validates and previews an archive before confirmation, and delegates persistence to the application
+use case and SQLite adapter. Local settings and favorites are not part of the interchange file.
 
 Closing the main window hides to tray when configured. Explicit Quit exits the process; a persisted active timer remains logically active and is recovered/auto-stopped on next start.
 
