@@ -8,8 +8,10 @@ import {
   CreateProject,
   GetTrackerState,
   EditTimeEntry,
+  MonitorActiveTimer,
   StartTimer,
   StopTimer,
+  SwitchTimer,
 } from '@obt/application';
 import type { Clock, IdGenerator, TimeZoneProvider } from '@obt/contracts';
 import {
@@ -202,15 +204,19 @@ describe('SQLite schema', () => {
 });
 
 class MutableClock implements Clock {
+  private monotonic = 0;
   public constructor(private current: Date) {}
   public now(): Date {
     return new Date(this.current);
   }
   public monotonicMilliseconds(): number {
-    return 0;
+    return this.monotonic;
   }
   public set(value: string): void {
     this.current = new Date(value);
+  }
+  public setMonotonic(value: number): void {
+    this.monotonic = value;
   }
 }
 
@@ -405,6 +411,104 @@ describe('manual time entries and corrections', () => {
     expect(updated?.workTypeSnapshot).toBe(created.workTypeSnapshot);
     expect(updated?.billingModelSnapshot).toBe(created.billingModelSnapshot);
     expect(updated?.roundingModeSnapshot).toBe(created.roundingModeSnapshot);
+    db.close();
+  });
+});
+
+describe('timer switching and lifecycle recovery', () => {
+  it('switches atomically, detects wall-clock drift and recovers the max-duration stop', () => {
+    const db = makeDb();
+    const createdAt = '2026-09-15T08:00:00.000Z';
+    db.prepare('INSERT INTO workers VALUES (?, ?, ?, ?, ?)').run(
+      ids.worker,
+      'Worker',
+      null,
+      createdAt,
+      createdAt,
+    );
+    const workers = new SqliteWorkerRepository(db);
+    const clients = new SqliteClientRepository(db);
+    const projects = new SqliteProjectRepository(db);
+    const billingTerms = new SqliteBillingTermRepository(db);
+    const entries = new SqliteTimeEntryRepository(db);
+    const settings = new SqliteSettingsRepository(db);
+    const unitOfWork = new SqliteUnitOfWork(db);
+    const clock = new MutableClock(new Date('2026-09-15T10:00:00.000Z'));
+    const generatedIds = new SequenceIds();
+    const client = new CreateClient(
+      clients,
+      billingTerms,
+      settings,
+      unitOfWork,
+      clock,
+      generatedIds,
+    ).execute({ name: 'Timer client' });
+    const firstProject = new CreateProject(clients, projects, clock, generatedIds).execute({
+      clientId: client.id,
+      name: 'First project',
+    });
+    const secondProject = new CreateProject(clients, projects, clock, generatedIds).execute({
+      clientId: client.id,
+      name: 'Second project',
+    });
+    const startTimer = new StartTimer(
+      workers,
+      clients,
+      projects,
+      billingTerms,
+      entries,
+      settings,
+      unitOfWork,
+      clock,
+      fixedTimeZone,
+      generatedIds,
+    );
+    const switchTimer = new SwitchTimer(startTimer);
+    const first = startTimer.execute({ projectId: firstProject.id });
+    expect(() =>
+      switchTimer.execute({ projectId: '00000000-0000-4000-8000-999999999999' }),
+    ).toThrow(/active project/);
+    expect(entries.getActive(ids.worker)?.id).toBe(first.id);
+    clock.set('2026-09-15T10:00:30.000Z');
+    switchTimer.execute({ projectId: secondProject.id, note: 'Switched' });
+    expect(entries.getById(ids.worker, first.id)?.stopReason).toBe('switch_task');
+    expect(entries.getActive(ids.worker)?.projectId).toBe(secondProject.id);
+
+    const monitor = new MonitorActiveTimer(
+      workers,
+      entries,
+      settings,
+      unitOfWork,
+      clock,
+      fixedTimeZone,
+    );
+    const secondEntryId = entries.getActive(ids.worker)!.id;
+    expect(monitor.check()).toBe('active');
+    clock.set('2026-09-15T10:01:30.000Z');
+    clock.setMonotonic(60_000);
+    expect(monitor.check()).toBe('active');
+    clock.set('2026-09-15T11:01:30.000Z');
+    clock.setMonotonic(65_000);
+    expect(monitor.check()).toBe('clock_changed');
+    const clockClosed = entries.getById(ids.worker, secondEntryId);
+    expect(clockClosed?.stopReason).toBe('clock_change');
+    expect(clockClosed?.endedAt).toBe('2026-09-15T10:01:30.000Z');
+
+    const recoveredStart = startTimer.execute({ projectId: secondProject.id });
+    const recoveryMonitor = new MonitorActiveTimer(
+      workers,
+      entries,
+      settings,
+      unitOfWork,
+      clock,
+      fixedTimeZone,
+    );
+    expect(recoveryMonitor.check()).toBe('active');
+    clock.set('2026-09-16T13:01:30.000Z');
+    expect(recoveryMonitor.check()).toBe('auto_stopped');
+    const autoStopped = entries.getById(ids.worker, recoveredStart.id);
+    expect(autoStopped?.stopReason).toBe('auto_stop');
+    expect(autoStopped?.endedAt).toBe('2026-09-16T11:01:30.000Z');
     db.close();
   });
 });

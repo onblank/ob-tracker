@@ -274,12 +274,14 @@ export function TimerView({
   tracker,
   busy,
   onStart,
+  onSwitch,
   onStop,
   onOpenProjects,
 }: {
   tracker: TrackerState;
   busy: boolean;
   onStart(input: { projectId: string; note: string }): Promise<void>;
+  onSwitch(input: { projectId: string; note: string }): Promise<void>;
   onStop(): Promise<void>;
   onOpenProjects(): void;
 }) {
@@ -293,25 +295,62 @@ export function TimerView({
   );
   if (tracker.activeEntry)
     return (
-      <section className="timer-panel active-timer">
-        <span className="eyebrow">TRACKING NOW</span>
-        <div className="timer-display">{formatDuration(activeSeconds)}</div>
-        <h2>{tracker.activeEntry.projectName}</h2>
-        <p>
-          {tracker.activeEntry.clientName}
-          {tracker.activeEntry.note ? ` · ${tracker.activeEntry.note}` : ''}
-        </p>
-        <button
-          className="stop-button"
-          disabled={busy}
-          type="button"
-          onClick={() => {
-            void onStop();
+      <div className="timer-workspace">
+        <section className="timer-panel active-timer">
+          <span className="eyebrow">TRACKING NOW</span>
+          <div className="timer-display">{formatDuration(activeSeconds)}</div>
+          <h2>{tracker.activeEntry.projectName}</h2>
+          <p>
+            {tracker.activeEntry.clientName}
+            {tracker.activeEntry.note ? ` · ${tracker.activeEntry.note}` : ''}
+          </p>
+          <button
+            className="stop-button"
+            disabled={busy}
+            type="button"
+            onClick={() => {
+              void onStop();
+            }}
+          >
+            {busy ? 'Stopping…' : '■ Stop timer'}
+          </button>
+        </section>
+        <form
+          className="side-form switch-timer-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!projectId || !window.confirm('Stop the current timer and start this one now?'))
+              return;
+            void onSwitch({ projectId, note });
           }}
         >
-          {busy ? 'Stopping…' : '■ Stop timer'}
-        </button>
-      </section>
+          <span className="eyebrow">SWITCH PROJECT</span>
+          <h2>Start another timer</h2>
+          <p>The current entry will be closed and a new one will start at the same moment.</p>
+          <label>
+            Project
+            <select value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+              {availableProjects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {clientsById.get(project.clientId)?.name} · {project.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Note <small>(optional)</small>
+            <input
+              maxLength={2000}
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder="What will you work on?"
+            />
+          </label>
+          <button className="primary-button" disabled={busy || !projectId} type="submit">
+            {busy ? 'Switching…' : 'Switch timer'}
+          </button>
+        </form>
+      </div>
     );
   if (availableProjects.length === 0)
     return (

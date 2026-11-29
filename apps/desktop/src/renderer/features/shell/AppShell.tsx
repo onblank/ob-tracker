@@ -83,6 +83,7 @@ export function AppShell({ state }: { state: BootstrapState }) {
           tracker={tracker}
           busy={busy}
           onStart={(input) => mutate(() => window.obTracker.startTimer(input))}
+          onSwitch={(input) => mutate(() => window.obTracker.switchTimer(input))}
           onStop={() => mutate(() => window.obTracker.stopTimer())}
           onOpenProjects={() => setActive('Projects')}
         />

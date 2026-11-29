@@ -68,6 +68,11 @@ editable.
 
 Default 24h. The active timer is persisted immediately. On app/PC restart, elapsed time is evaluated from persisted timestamps. If limit was exceeded, close at exactly `started_at + limit`, not restart time.
 
+While the app is running, the main process checks the active timer every five seconds. It compares
+wall-clock elapsed time with monotonic elapsed time; drift above five seconds closes at the last
+trusted wall-clock sample with `clock_change`. If the configured auto-stop boundary has already
+passed, auto-stop takes precedence and closes at the exact configured boundary.
+
 ## Clock changes
 
 While running, compare wall time with monotonic elapsed time. Material manual clock drift closes at last trusted time with `clock_change`. Timezone changes alone do not count. After a full shutdown, tamper detection is best effort because the product intentionally has no trusted remote clock.

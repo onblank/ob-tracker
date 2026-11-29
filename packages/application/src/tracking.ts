@@ -1,13 +1,16 @@
 import { z } from 'zod';
 import {
   calculateClosedTimeEntry,
+  autoStopAt,
   resolveEntryBillingTerm,
   resolveWorkType,
+  shouldAutoStop,
   validateManualEntryInterval,
 } from '@obt/domain';
 import type {
   BillingTerm,
   BillingTermRepository,
+  CloseTimeEntryInput,
   Client,
   ClientRepository,
   Clock,
@@ -95,6 +98,35 @@ function calculateTodayTotals(entries: TimeEntryListItem[]): TodayTotals {
     },
     { trackedSeconds: 0, billableSeconds: 0, nonBillableSeconds: 0, learningSeconds: 0 },
   );
+}
+
+function closeEntryInput(
+  active: TimeEntry,
+  endedAt: Date,
+  timeZone: TimeZoneProvider,
+  stopReason: NonNullable<TimeEntry['stopReason']>,
+): CloseTimeEntryInput {
+  const calculated = calculateClosedTimeEntry({
+    startedAtMs: new Date(active.startedAt).getTime(),
+    endedAtMs: endedAt.getTime(),
+    workType: active.workTypeSnapshot,
+    billingModel: active.billingModelSnapshot,
+    hourlyRateMinor: active.hourlyRateMinorSnapshot,
+    currencyCode: active.currencyCodeSnapshot,
+    roundingMode: active.roundingModeSnapshot,
+    roundingIncrementMinutes: active.roundingIncrementMinutesSnapshot,
+  });
+  const zone = timeZone.current().timeZone;
+  const endedAtIso = endedAt.toISOString();
+  return {
+    id: active.id,
+    endedAt: endedAtIso,
+    endedTimezone: zone,
+    endedUtcOffsetMinutes: offsetAt(endedAt, zone),
+    stopReason,
+    ...calculated,
+    updatedAt: endedAtIso,
+  };
 }
 
 export class GetTrackerState {
@@ -214,11 +246,15 @@ export class StartTimer {
     private readonly ids: IdGenerator,
   ) {}
 
-  public execute(rawInput: StartTimerInput): TimeEntry {
+  public execute(
+    rawInput: StartTimerInput,
+    options: { readonly switchCurrent?: boolean } = {},
+  ): TimeEntry {
     const input = startTimerSchema.parse(rawInput);
     const worker = this.workers.getLocal();
     if (!worker) throw new Error('Complete onboarding before starting a timer.');
-    if (this.entries.getActive(worker.id))
+    const active = this.entries.getActive(worker.id);
+    if (active && !options.switchCurrent)
       throw new Error('Stop the current timer before starting another.');
     const project = this.projects.getById(input.projectId);
     if (!project || project.archivedAt !== null) throw new Error('Choose an active project.');
@@ -273,10 +309,20 @@ export class StartTimer {
     };
 
     return this.unitOfWork.transaction(() => {
+      if (active)
+        this.entries.close(closeEntryInput(active, new Date(now), this.timeZone, 'switch_task'));
       this.entries.create(entry);
       if (project.status === 'not_started') this.projects.markInProgress(project.id, now);
       return entry;
     });
+  }
+}
+
+export class SwitchTimer {
+  public constructor(private readonly startTimer: StartTimer) {}
+
+  public execute(rawInput: StartTimerInput): TimeEntry {
+    return this.startTimer.execute(rawInput, { switchCurrent: true });
   }
 }
 
@@ -295,31 +341,68 @@ export class StopTimer {
     const active = this.entries.getActive(worker.id);
     if (!active) throw new Error('There is no active timer to stop.');
     const endedAt = this.clock.now();
-    const result = calculateClosedTimeEntry({
-      startedAtMs: new Date(active.startedAt).getTime(),
-      endedAtMs: endedAt.getTime(),
-      workType: active.workTypeSnapshot,
-      billingModel: active.billingModelSnapshot,
-      hourlyRateMinor: active.hourlyRateMinorSnapshot,
-      currencyCode: active.currencyCodeSnapshot,
-      roundingMode: active.roundingModeSnapshot,
-      roundingIncrementMinutes: active.roundingIncrementMinutesSnapshot,
-    });
-    const zone = this.timeZone.current();
-    const endedAtIso = endedAt.toISOString();
     this.unitOfWork.transaction(() =>
-      this.entries.close({
-        id: active.id,
-        endedAt: endedAtIso,
-        endedTimezone: zone.timeZone,
-        endedUtcOffsetMinutes: zone.utcOffsetMinutes,
-        stopReason: 'manual',
-        rawDurationSeconds: result.rawDurationSeconds,
-        roundedDurationSeconds: result.roundedDurationSeconds,
-        calculatedAmountMinor: result.calculatedAmountMinor,
-        updatedAt: endedAtIso,
-      }),
+      this.entries.close(closeEntryInput(active, endedAt, this.timeZone, 'manual')),
     );
+  }
+}
+
+export class MonitorActiveTimer {
+  private previousSample: { readonly wallMs: number; readonly monotonicMs: number } | null = null;
+
+  public constructor(
+    private readonly workers: WorkerRepository,
+    private readonly entries: TimeEntryRepository,
+    private readonly settings: SettingsRepository,
+    private readonly unitOfWork: UnitOfWork,
+    private readonly clock: Clock,
+    private readonly timeZone: TimeZoneProvider,
+  ) {}
+
+  public check(): 'inactive' | 'active' | 'auto_stopped' | 'clock_changed' {
+    const now = this.clock.now();
+    const monotonicMs = this.clock.monotonicMilliseconds();
+    const worker = this.workers.getLocal();
+    const active = worker ? this.entries.getActive(worker.id) : null;
+    if (!active) {
+      this.previousSample = { wallMs: now.getTime(), monotonicMs };
+      return 'inactive';
+    }
+
+    const settings = this.settings.get();
+    const startedAtMs = new Date(active.startedAt).getTime();
+    if (
+      settings.autoStopEnabled &&
+      shouldAutoStop({
+        startedAtMs,
+        nowMs: now.getTime(),
+        maxDurationSeconds: settings.autoStopSeconds,
+      })
+    ) {
+      const stopAt = new Date(autoStopAt(startedAtMs, settings.autoStopSeconds));
+      this.unitOfWork.transaction(() =>
+        this.entries.close(closeEntryInput(active, stopAt, this.timeZone, 'auto_stop')),
+      );
+      this.previousSample = { wallMs: now.getTime(), monotonicMs };
+      return 'auto_stopped';
+    }
+
+    if (this.previousSample) {
+      const wallElapsedMs = now.getTime() - this.previousSample.wallMs;
+      const monotonicElapsedMs = monotonicMs - this.previousSample.monotonicMs;
+      const driftMs = wallElapsedMs - monotonicElapsedMs;
+      if (Math.abs(driftMs) > 5_000 && this.previousSample.wallMs > startedAtMs) {
+        const trustedEnd = new Date(this.previousSample.wallMs);
+        this.unitOfWork.transaction(() =>
+          this.entries.close(closeEntryInput(active, trustedEnd, this.timeZone, 'clock_change')),
+        );
+        this.previousSample = { wallMs: now.getTime(), monotonicMs };
+        return 'clock_changed';
+      }
+    }
+
+    this.previousSample = { wallMs: now.getTime(), monotonicMs };
+    return 'active';
   }
 }
 

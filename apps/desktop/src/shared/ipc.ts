@@ -16,6 +16,7 @@ export const IPC = {
   clientCreate: 'client:create',
   projectCreate: 'project:create',
   timerStart: 'timer:start',
+  timerSwitch: 'timer:switch',
   timerStop: 'timer:stop',
   timeEntryCreate: 'time-entry:create',
   timeEntryEdit: 'time-entry:edit',
@@ -29,6 +30,7 @@ export interface ObTrackerDesktopApi {
   createClient(input: CreateClientInput): Promise<TrackerState>;
   createProject(input: CreateProjectInput): Promise<TrackerState>;
   startTimer(input: StartTimerInput): Promise<TrackerState>;
+  switchTimer(input: StartTimerInput): Promise<TrackerState>;
   stopTimer(): Promise<TrackerState>;
   createManualTimeEntry(input: ManualTimeEntryInput): Promise<TrackerState>;
   editTimeEntry(input: EditTimeEntryInput): Promise<TrackerState>;

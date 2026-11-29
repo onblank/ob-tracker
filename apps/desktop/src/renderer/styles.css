@@ -477,6 +477,12 @@ select:focus {
   gap: 18px;
   align-items: start;
 }
+.timer-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(300px, 0.8fr);
+  align-items: stretch;
+  gap: 18px;
+}
 .side-form {
   display: grid;
   gap: 17px;
@@ -661,6 +667,13 @@ select:focus {
 .active-timer {
   background: linear-gradient(155deg, #fff 45%, rgba(220, 235, 255, 0.5));
 }
+.timer-workspace .timer-panel {
+  max-width: none;
+  margin: 0;
+}
+.switch-timer-form {
+  align-content: center;
+}
 
 @media (max-width: 1050px) {
   .onboarding-layout {
@@ -684,6 +697,9 @@ select:focus {
     grid-template-columns: repeat(2, 1fr);
   }
   .split-view {
+    grid-template-columns: 1fr;
+  }
+  .timer-workspace {
     grid-template-columns: 1fr;
   }
   .side-form {

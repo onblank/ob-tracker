@@ -10,8 +10,10 @@ import {
   GetBootstrapState,
   GetTrackerState,
   EditTimeEntry,
+  MonitorActiveTimer,
   StartTimer,
   StopTimer,
+  SwitchTimer,
 } from '@obt/application';
 import type {
   CompleteOnboardingInput,
@@ -166,6 +168,23 @@ async function start(): Promise<void> {
     ids,
   );
   const stopTimer = new StopTimer(workers, entries, unitOfWork, clock, timeZone);
+  const switchTimer = new SwitchTimer(startTimer);
+  const timerMonitor = new MonitorActiveTimer(
+    workers,
+    entries,
+    settings,
+    unitOfWork,
+    clock,
+    timeZone,
+  );
+  timerMonitor.check();
+  const timerMonitorHandle = setInterval(() => {
+    try {
+      timerMonitor.check();
+    } catch (error) {
+      console.error('Failed to monitor the active timer', error);
+    }
+  }, 5_000);
   const createManualTimeEntry = new CreateManualTimeEntry(
     workers,
     clients,
@@ -195,10 +214,17 @@ async function start(): Promise<void> {
   });
   ipcMain.handle(IPC.timerStart, (_event, input: unknown) => {
     startTimer.execute(input as StartTimerInput);
+    timerMonitor.check();
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.timerSwitch, (_event, input: unknown) => {
+    switchTimer.execute(input as StartTimerInput);
+    timerMonitor.check();
     return getTrackerState.execute();
   });
   ipcMain.handle(IPC.timerStop, () => {
     stopTimer.execute();
+    timerMonitor.check();
     return getTrackerState.execute();
   });
   ipcMain.handle(IPC.timeEntryCreate, (_event, input: unknown) => {
@@ -229,6 +255,7 @@ async function start(): Promise<void> {
     isQuitting = true;
   });
   app.on('will-quit', () => {
+    clearInterval(timerMonitorHandle);
     globalShortcut.unregisterAll();
     db.close();
   });

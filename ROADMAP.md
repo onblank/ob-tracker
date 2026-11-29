@@ -1,6 +1,6 @@
 # OB-Tracker — Development Roadmap
 
-**Baseline:** `5b22dbb` on `dev`. **Next:** 2.2, timer switching and recovery.
+**Baseline:** `5b22dbb` on `dev`. **Next:** 2.3, daily history.
 
 ## Objective
 
@@ -43,8 +43,12 @@ billing and rounding snapshots.
       Reject future, non-positive, overlong and overlapping intervals against persisted entries.
       Corrections recalculate duration and amount from the entry's original snapshots without
       resolving current terms. Domain/SQLite integration tests and `pnpm check` pass.
-- [ ] **2.2 — Timer switching and recovery.** Stop the current timer and start another explicitly.
-      Verify single-timer invariants, max-duration recovery, app restarts and system clock changes.
+- [x] **2.2 — Timer switching and recovery.** Switching atomically closes the current timer with
+      `switch_task` and starts the selected Project; cancellation leaves it untouched. Startup and
+      periodic recovery close overlong timers at the configured boundary. A five-second main-process
+      monitor compares wall and monotonic clocks and closes clock-drifted timers at the last trusted
+      time. SQLite integration tests cover switching, restart recovery and clock drift; `pnpm check`
+      passes.
 - [ ] **2.3 — Daily history.** Navigate dates and verify displayed entries and totals for local
       day boundaries and rounding. Exercise empty/error states and refresh after changes.
 
