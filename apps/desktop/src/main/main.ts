@@ -28,15 +28,19 @@ import {
   UpdateProject,
   UpdateTask,
   ToggleFavorite,
+  SetBillingTerm,
+  PreviewBilling,
 } from '@obt/application';
 import type {
   CompleteOnboardingInput,
   CreateClientInput,
   CreateProjectInput,
   CreateTaskInput,
-  EditEntityInput,
+  EditClientInput,
   PlanningEditInput,
   ToggleFavoriteInput,
+  SetBillingTermInput,
+  BillingPreviewInput,
   EntityArchiveInput,
   SetEntityStatusInput,
   StartTimerInput,
@@ -182,6 +186,7 @@ async function start(): Promise<void> {
     projects,
     tasks,
     favorites,
+    billingTerms,
     entries,
     clock,
   );
@@ -192,6 +197,16 @@ async function start(): Promise<void> {
   const updateClient = new UpdateClient(clients, clock);
   const updateProject = new UpdateProject(projects, clock);
   const updateTask = new UpdateTask(tasks, clock);
+  const setBillingTerm = new SetBillingTerm(
+    clients,
+    projects,
+    tasks,
+    billingTerms,
+    unitOfWork,
+    clock,
+    ids,
+  );
+  const previewBilling = new PreviewBilling(clients, projects, tasks, billingTerms);
   const toggleFavorite = new ToggleFavorite(
     workers,
     clients,
@@ -276,7 +291,7 @@ async function start(): Promise<void> {
     return getTrackerState.execute();
   });
   ipcMain.handle(IPC.clientUpdate, (_event, input: unknown) => {
-    updateClient.execute(input as EditEntityInput);
+    updateClient.execute(input as EditClientInput);
     return getTrackerState.execute();
   });
   ipcMain.handle(IPC.clientArchive, (_event, input: unknown) => {
@@ -323,6 +338,13 @@ async function start(): Promise<void> {
     toggleFavorite.execute(input as ToggleFavoriteInput);
     return getTrackerState.execute();
   });
+  ipcMain.handle(IPC.billingSetTerm, (_event, input: unknown) => {
+    setBillingTerm.execute(input as SetBillingTermInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.billingPreview, (_event, input: unknown) =>
+    previewBilling.execute(input as BillingPreviewInput),
+  );
   ipcMain.handle(IPC.timerStart, (_event, input: unknown) => {
     startTimer.execute(input as StartTimerInput);
     timerMonitor.check();

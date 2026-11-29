@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { DailyHistory, TrackerState } from '@obt/application';
-import type { EntityStatus } from '@obt/domain';
+import type {
+  BillingPreview,
+  BillingPreviewInput,
+  DailyHistory,
+  SetBillingTermInput,
+  TrackerState,
+} from '@obt/application';
+import type { EntityStatus, WorkType } from '@obt/domain';
 
 export function formatDuration(totalSeconds: number): string {
   const safeSeconds = Math.max(0, Math.floor(totalSeconds));
@@ -124,7 +130,12 @@ export function ClientsView({
   tracker: TrackerState;
   busy: boolean;
   onCreate(input: { name: string; description: string }): Promise<void>;
-  onUpdate(input: { id: string; name: string; description: string }): Promise<boolean>;
+  onUpdate(input: {
+    id: string;
+    name: string;
+    description: string;
+    workType: WorkType;
+  }): Promise<boolean>;
   onArchive(id: string): Promise<boolean>;
   onRestore(id: string): Promise<boolean>;
   onToggleFavorite(id: string): Promise<boolean>;
@@ -134,6 +145,7 @@ export function ClientsView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editDescription, setEditDescription] = useState('');
+  const [editWorkType, setEditWorkType] = useState<WorkType>('billable');
   const [query, setQuery] = useState('');
   const favoriteIds = new Set(
     tracker.favorites
@@ -199,6 +211,17 @@ export function ClientsView({
                         value={editDescription}
                         onChange={(event) => setEditDescription(event.target.value)}
                       />
+                      <label>
+                        Work type
+                        <select
+                          value={editWorkType}
+                          onChange={(event) => setEditWorkType(event.target.value as WorkType)}
+                        >
+                          <option value="billable">Billable</option>
+                          <option value="non_billable">Non-billable</option>
+                          <option value="learning">Learning</option>
+                        </select>
+                      </label>
                     </div>
                   ) : (
                     <div className="entity-row-content">
@@ -219,6 +242,7 @@ export function ClientsView({
                                 id: client.id,
                                 name: editName,
                                 description: editDescription,
+                                workType: editWorkType,
                               })
                             )
                               setEditingId(null);
@@ -253,6 +277,7 @@ export function ClientsView({
                             setEditingId(client.id);
                             setEditName(client.name);
                             setEditDescription(client.description);
+                            setEditWorkType(client.workType);
                           }}
                           type="button"
                         >
@@ -349,6 +374,7 @@ export function ProjectsView({
     estimatedSeconds: number | null;
     budgetAmountMinor: number | null;
     budgetCurrencyCode: string | null;
+    workTypeOverride: WorkType | null;
   }): Promise<boolean>;
   onSetStatus(input: { id: string; status: EntityStatus }): Promise<boolean>;
   onArchive(id: string): Promise<boolean>;
@@ -365,6 +391,7 @@ export function ProjectsView({
   const [editEstimateHours, setEditEstimateHours] = useState('');
   const [editBudget, setEditBudget] = useState('');
   const [editBudgetCurrency, setEditBudgetCurrency] = useState('EUR');
+  const [editWorkTypeOverride, setEditWorkTypeOverride] = useState<WorkType | null>(null);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const clientsById = useMemo(
@@ -471,6 +498,24 @@ export function ProjectsView({
                         value={editEstimateHours}
                         onChange={(event) => setEditEstimateHours(event.target.value)}
                       />
+                      <label>
+                        Work type
+                        <select
+                          value={editWorkTypeOverride ?? 'inherit'}
+                          onChange={(event) =>
+                            setEditWorkTypeOverride(
+                              event.target.value === 'inherit'
+                                ? null
+                                : (event.target.value as WorkType),
+                            )
+                          }
+                        >
+                          <option value="inherit">Inherit</option>
+                          <option value="billable">Billable</option>
+                          <option value="non_billable">Non-billable</option>
+                          <option value="learning">Learning</option>
+                        </select>
+                      </label>
                       <div className="budget-edit">
                         <input
                           aria-label="Budget amount"
@@ -540,6 +585,7 @@ export function ProjectsView({
                                   : null,
                                 budgetAmountMinor: parseBudgetInput(editBudget, editBudgetCurrency),
                                 budgetCurrencyCode: editBudget.trim() ? editBudgetCurrency : null,
+                                workTypeOverride: editWorkTypeOverride,
                               })
                             )
                               setEditingId(null);
@@ -600,6 +646,7 @@ export function ProjectsView({
                               budgetInput(project.budgetAmountMinor, project.budgetCurrencyCode),
                             );
                             setEditBudgetCurrency(project.budgetCurrencyCode ?? 'EUR');
+                            setEditWorkTypeOverride(project.workTypeOverride);
                           }}
                           type="button"
                         >
@@ -721,6 +768,7 @@ export function TasksView({
     estimatedSeconds: number | null;
     budgetAmountMinor: number | null;
     budgetCurrencyCode: string | null;
+    workTypeOverride: WorkType | null;
   }): Promise<boolean>;
   onSetStatus(input: { id: string; status: EntityStatus }): Promise<boolean>;
   onArchive(id: string): Promise<boolean>;
@@ -750,6 +798,7 @@ export function TasksView({
   const [editEstimateHours, setEditEstimateHours] = useState('');
   const [editBudget, setEditBudget] = useState('');
   const [editBudgetCurrency, setEditBudgetCurrency] = useState('EUR');
+  const [editWorkTypeOverride, setEditWorkTypeOverride] = useState<WorkType | null>(null);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const favoriteIds = new Set(
@@ -856,6 +905,24 @@ export function TasksView({
                         value={editEstimateHours}
                         onChange={(event) => setEditEstimateHours(event.target.value)}
                       />
+                      <label>
+                        Work type
+                        <select
+                          value={editWorkTypeOverride ?? 'inherit'}
+                          onChange={(event) =>
+                            setEditWorkTypeOverride(
+                              event.target.value === 'inherit'
+                                ? null
+                                : (event.target.value as WorkType),
+                            )
+                          }
+                        >
+                          <option value="inherit">Inherit</option>
+                          <option value="billable">Billable</option>
+                          <option value="non_billable">Non-billable</option>
+                          <option value="learning">Learning</option>
+                        </select>
+                      </label>
                       <div className="budget-edit">
                         <input
                           aria-label="Budget amount"
@@ -927,6 +994,7 @@ export function TasksView({
                                   : null,
                                 budgetAmountMinor: parseBudgetInput(editBudget, editBudgetCurrency),
                                 budgetCurrencyCode: editBudget.trim() ? editBudgetCurrency : null,
+                                workTypeOverride: editWorkTypeOverride,
                               })
                             )
                               setEditingId(null);
@@ -985,6 +1053,7 @@ export function TasksView({
                               budgetInput(task.budgetAmountMinor, task.budgetCurrencyCode),
                             );
                             setEditBudgetCurrency(task.budgetCurrencyCode ?? 'EUR');
+                            setEditWorkTypeOverride(task.workTypeOverride);
                           }}
                           type="button"
                         >
@@ -1079,6 +1148,358 @@ export function TasksView({
           </>
         )}
       </form>
+    </div>
+  );
+}
+
+export function BillingView({
+  tracker,
+  busy,
+  onSetTerm,
+  onPreview,
+}: {
+  tracker: TrackerState;
+  busy: boolean;
+  onSetTerm(input: SetBillingTermInput): Promise<boolean>;
+  onPreview(input: BillingPreviewInput): Promise<BillingPreview>;
+}) {
+  const clients = tracker.clients.filter((client) => client.archivedAt === null);
+  const [kind, setKind] = useState<'client' | 'project' | 'task'>('client');
+  const [clientId, setClientId] = useState(clients[0]?.id ?? '');
+  const [projectId, setProjectId] = useState('');
+  const [taskId, setTaskId] = useState('');
+  const [model, setModel] = useState<'inherit' | 'none' | 'hourly' | 'fixed'>('hourly');
+  const [amount, setAmount] = useState('');
+  const [currency, setCurrency] = useState('EUR');
+  const [effectiveFrom, setEffectiveFrom] = useState(() =>
+    toLocalDateTimeValue(new Date(Date.now() + 60_000)),
+  );
+  const [previewAt, setPreviewAt] = useState(() => toLocalDateTimeValue(new Date()));
+  const [preview, setPreview] = useState<BillingPreview | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const projects = tracker.projects.filter(
+    (project) => project.clientId === clientId && project.archivedAt === null,
+  );
+  const tasks = tracker.tasks.filter(
+    (task) => task.projectId === projectId && task.archivedAt === null,
+  );
+  const targetId = kind === 'client' ? clientId : kind === 'project' ? projectId : taskId;
+  const targetTerms = tracker.billingTerms.filter((term) =>
+    kind === 'client'
+      ? term.clientId === targetId
+      : kind === 'project'
+        ? term.projectId === targetId
+        : term.taskId === targetId,
+  );
+
+  function updateKind(nextKind: 'client' | 'project' | 'task') {
+    setKind(nextKind);
+    setModel(nextKind === 'client' ? 'hourly' : 'inherit');
+    setAmount('');
+  }
+
+  async function submitTerm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLocalError(null);
+    try {
+      if (!targetId) throw new Error('Select an active billing target.');
+      const minor =
+        model === 'hourly' || model === 'fixed' ? parseBudgetInput(amount, currency) : null;
+      if ((model === 'hourly' || model === 'fixed') && minor === null)
+        throw new Error('Enter an amount for this billing model.');
+      const ok = await onSetTerm({
+        kind,
+        entityId: targetId,
+        billingModel: model,
+        hourlyRateMinor: model === 'hourly' ? minor : null,
+        fixedAmountMinor: model === 'fixed' ? minor : null,
+        currencyCode: model === 'hourly' || model === 'fixed' ? currency : null,
+        effectiveFrom: new Date(effectiveFrom).toISOString(),
+      });
+      if (ok) {
+        setAmount('');
+        setEffectiveFrom(toLocalDateTimeValue(new Date(Date.now() + 60_000)));
+      }
+    } catch (reason) {
+      setLocalError(reason instanceof Error ? reason.message : 'Unable to set billing terms.');
+    }
+  }
+
+  async function submitPreview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLocalError(null);
+    setPreview(null);
+    try {
+      if (!clientId) throw new Error('Select a client to preview billing.');
+      setPreview(
+        await onPreview({
+          clientId,
+          projectId: kind === 'client' ? null : projectId || null,
+          taskId: kind === 'task' ? taskId || null : null,
+          at: new Date(previewAt).toISOString(),
+        }),
+      );
+    } catch (reason) {
+      setLocalError(reason instanceof Error ? reason.message : 'Unable to preview billing.');
+    }
+  }
+
+  return (
+    <div className="entity-workspace">
+      <section className="feature-placeholder">
+        <span className="eyebrow">EFFECTIVE DATED TERMS</span>
+        <h2>Billing follows the work hierarchy</h2>
+        <p>
+          Terms inherit from Client to Project to Task. New terms apply from their effective date;
+          earlier time entries keep their saved billing snapshots.
+        </p>
+      </section>
+      {localError && (
+        <p className="form-error" role="alert">
+          {localError}
+        </p>
+      )}
+      <div className="entity-columns">
+        <form className="side-form" onSubmit={(event) => void submitTerm(event)}>
+          <span className="eyebrow">NEW BILLING TERM</span>
+          <label>
+            Scope
+            <select
+              value={kind}
+              onChange={(event) => updateKind(event.target.value as typeof kind)}
+            >
+              <option value="client">Client</option>
+              <option value="project">Project</option>
+              <option value="task">Task</option>
+            </select>
+          </label>
+          <label>
+            Client
+            <select
+              value={clientId}
+              onChange={(event) => {
+                setClientId(event.target.value);
+                setProjectId('');
+                setTaskId('');
+              }}
+            >
+              <option value="">Select client</option>
+              {clients.map((client) => (
+                <option key={client.id} value={client.id}>
+                  {client.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {kind !== 'client' && (
+            <label>
+              Project
+              <select
+                value={projectId}
+                onChange={(event) => {
+                  setProjectId(event.target.value);
+                  setTaskId('');
+                }}
+              >
+                <option value="">Select project</option>
+                {projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {kind === 'task' && (
+            <label>
+              Task
+              <select value={taskId} onChange={(event) => setTaskId(event.target.value)}>
+                <option value="">Select task</option>
+                {tasks.map((task) => (
+                  <option key={task.id} value={task.id}>
+                    {task.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label>
+            Billing model
+            <select
+              value={model}
+              onChange={(event) => setModel(event.target.value as typeof model)}
+            >
+              {kind !== 'client' && <option value="inherit">Inherit from parent</option>}
+              <option value="none">No billing</option>
+              <option value="hourly">Hourly</option>
+              {kind !== 'client' && <option value="fixed">Fixed price</option>}
+            </select>
+          </label>
+          {(model === 'hourly' || model === 'fixed') && (
+            <div className="budget-edit">
+              <label>
+                {model === 'hourly' ? 'Hourly rate' : 'Fixed amount'}
+                <input
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(event) => setAmount(event.target.value)}
+                  placeholder="0.00"
+                />
+              </label>
+              <label>
+                Currency
+                <input
+                  maxLength={3}
+                  value={currency}
+                  onChange={(event) => setCurrency(event.target.value.toUpperCase())}
+                />
+              </label>
+            </div>
+          )}
+          <label>
+            Effective from
+            <input
+              type="datetime-local"
+              value={effectiveFrom}
+              onChange={(event) => setEffectiveFrom(event.target.value)}
+            />
+          </label>
+          <button className="primary-button" disabled={busy || !targetId} type="submit">
+            {busy ? 'Saving…' : 'Add billing term'}
+          </button>
+        </form>
+        <section className="side-form">
+          <span className="eyebrow">PREVIEW RESOLUTION</span>
+          <h2>Check inherited settings</h2>
+          <form onSubmit={(event) => void submitPreview(event)}>
+            <label>
+              Client
+              <select
+                value={clientId}
+                onChange={(event) => {
+                  setClientId(event.target.value);
+                  setProjectId('');
+                  setTaskId('');
+                  setPreview(null);
+                }}
+              >
+                <option value="">Select client</option>
+                {clients.map((client) => (
+                  <option key={client.id} value={client.id}>
+                    {client.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Project
+              <select
+                value={projectId}
+                onChange={(event) => {
+                  setProjectId(event.target.value);
+                  setTaskId('');
+                  setPreview(null);
+                }}
+              >
+                <option value="">Client level</option>
+                {projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Task
+              <select
+                value={taskId}
+                onChange={(event) => {
+                  setTaskId(event.target.value);
+                  setPreview(null);
+                }}
+              >
+                <option value="">Project level</option>
+                {tasks.map((task) => (
+                  <option key={task.id} value={task.id}>
+                    {task.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              At time
+              <input
+                type="datetime-local"
+                value={previewAt}
+                onChange={(event) => setPreviewAt(event.target.value)}
+              />
+            </label>
+            <button className="secondary-button" type="submit">
+              Preview
+            </button>
+          </form>
+          {preview && (
+            <div className="entity-row-content">
+              <strong>Work type: {preview.workType}</strong>
+              <span>Resolved from {preview.workTypeSource}</span>
+              <strong>Billing: {preview.billingTerm?.billingModel ?? 'none'}</strong>
+              <span>
+                Resolved from {preview.billingSource}
+                {preview.billingTerm?.currencyCode ? ` · ${preview.billingTerm.currencyCode}` : ''}
+              </span>
+              {preview.billingTerm?.hourlyRateMinor !== null &&
+                preview.billingTerm?.hourlyRateMinor !== undefined && (
+                  <span>
+                    {formatBudget(
+                      preview.billingTerm.hourlyRateMinor,
+                      preview.billingTerm.currencyCode ?? 'EUR',
+                    )}{' '}
+                    / hour
+                  </span>
+                )}
+              {preview.billingTerm?.fixedAmountMinor !== null &&
+                preview.billingTerm?.fixedAmountMinor !== undefined && (
+                  <span>
+                    {formatBudget(
+                      preview.billingTerm.fixedAmountMinor,
+                      preview.billingTerm.currencyCode ?? 'EUR',
+                    )}{' '}
+                    fixed
+                  </span>
+                )}
+            </div>
+          )}
+        </section>
+      </div>
+      <section className="entity-list">
+        <span className="eyebrow">TERM HISTORY</span>
+        {!targetTerms.length ? (
+          <p className="empty-chart">
+            No terms are configured directly at this level. The preview shows inherited terms.
+          </p>
+        ) : (
+          targetTerms.map((term) => (
+            <article className="entity-row" key={term.id}>
+              <div className="entity-row-content">
+                <strong>
+                  {term.billingModel === 'hourly' && term.hourlyRateMinor !== null
+                    ? `${formatBudget(term.hourlyRateMinor, term.currencyCode ?? 'EUR')} / hour`
+                    : term.billingModel === 'fixed' && term.fixedAmountMinor !== null
+                      ? `${formatBudget(term.fixedAmountMinor, term.currencyCode ?? 'EUR')} fixed`
+                      : term.billingModel === 'none'
+                        ? 'No billing'
+                        : 'Inherited'}
+                </strong>
+                <span>
+                  {new Date(term.effectiveFrom).toLocaleString()} →{' '}
+                  {term.effectiveTo ? new Date(term.effectiveTo).toLocaleString() : 'Current'}
+                </span>
+              </div>
+            </article>
+          ))
+        )}
+      </section>
     </div>
   );
 }

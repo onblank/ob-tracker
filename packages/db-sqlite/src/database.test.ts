@@ -261,7 +261,12 @@ describe('Client, Project and Task lifecycle', () => {
     );
     const stopTimer = new StopTimer(workers, entries, unitOfWork, clock, fixedTimeZone);
 
-    updateClient.execute({ id: ids.client, name: 'Renamed client', description: 'Updated' });
+    updateClient.execute({
+      id: ids.client,
+      name: 'Renamed client',
+      description: 'Updated',
+      workType: 'non_billable',
+    });
     updateProject.execute({
       id: ids.project,
       name: 'Renamed project',
@@ -338,6 +343,7 @@ describe('Client, Project and Task lifecycle', () => {
       projects,
       tasks,
       favorites,
+      billingTerms,
       entries,
       clock,
     ).execute().workActuals;
@@ -362,6 +368,7 @@ describe('Client, Project and Task lifecycle', () => {
       projects,
       tasks,
       favorites,
+      billingTerms,
       entries,
       clock,
     ).execute().workActuals;
@@ -461,6 +468,7 @@ describe('first tracked session', () => {
       projects,
       tasks,
       favorites,
+      billingTerms,
       entries,
       clock,
     ).execute();
@@ -477,6 +485,7 @@ describe('first tracked session', () => {
       projects,
       tasks,
       favorites,
+      billingTerms,
       entries,
       clock,
     ).execute();
@@ -501,6 +510,7 @@ describe('first tracked session', () => {
       projects,
       tasks,
       favorites,
+      billingTerms,
       entries,
       clock,
     ).execute();

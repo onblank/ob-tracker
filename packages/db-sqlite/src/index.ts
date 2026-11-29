@@ -505,7 +505,7 @@ export class SqliteBillingTermRepository implements BillingTermRepository {
   public constructor(private readonly db: SqliteDatabase) {}
 
   private findEffective(
-    column: 'client_id' | 'project_id',
+    column: 'client_id' | 'project_id' | 'task_id',
     id: string,
     at: string,
   ): BillingTerm | null {
@@ -531,6 +531,21 @@ export class SqliteBillingTermRepository implements BillingTermRepository {
     return this.findEffective('project_id', projectId, at);
   }
 
+  public findEffectiveForTask(taskId: string, at: string): BillingTerm | null {
+    return this.findEffective('task_id', taskId, at);
+  }
+
+  public listAll(): BillingTerm[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, client_id, project_id, task_id, billing_model, hourly_rate_minor,
+           fixed_amount_minor, currency_code, effective_from, effective_to, created_at
+         FROM billing_terms ORDER BY effective_from DESC, created_at DESC`,
+      )
+      .all() as BillingTermRow[];
+    return rows.map(mapBillingTerm);
+  }
+
   public create(term: BillingTerm): void {
     this.db
       .prepare(
@@ -545,6 +560,13 @@ export class SqliteBillingTermRepository implements BillingTermRepository {
     `,
       )
       .run(term);
+  }
+
+  public closeOpenTerm(id: string, effectiveTo: string): void {
+    const result = this.db
+      .prepare('UPDATE billing_terms SET effective_to = ? WHERE id = ? AND effective_to IS NULL')
+      .run(effectiveTo, id);
+    if (result.changes !== 1) throw new Error('The open billing term could not be closed.');
   }
 }
 

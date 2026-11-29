@@ -11,6 +11,7 @@ import {
 import type {
   BillingTerm,
   BillingTermRepository,
+  BillingTargetKind,
   CloseTimeEntryInput,
   Client,
   ClientRepository,
@@ -31,6 +32,7 @@ import type {
   UnitOfWork,
   WorkerRepository,
 } from '@obt/contracts';
+import type { BillingTermView } from '@obt/domain';
 
 const createClientSchema = z.object({
   name: z.string().trim().min(1).max(180),
@@ -52,6 +54,9 @@ const entityEditSchema = z.object({
   name: z.string().trim().min(1).max(180),
   description: z.string().trim().max(2_000).default(''),
 });
+const clientEditSchema = entityEditSchema.extend({
+  workType: z.enum(['billable', 'non_billable', 'learning']),
+});
 const planningEditSchema = entityEditSchema
   .extend({
     estimatedSeconds: z.number().int().positive().nullable().default(null),
@@ -61,6 +66,7 @@ const planningEditSchema = entityEditSchema
       .regex(/^[A-Z]{3}$/)
       .nullable()
       .default(null),
+    workTypeOverride: z.enum(['billable', 'non_billable', 'learning']).nullable().default(null),
   })
   .refine((input) => (input.budgetAmountMinor === null) === (input.budgetCurrencyCode === null), {
     message: 'Budget amount and currency must be set or cleared together.',
@@ -107,6 +113,7 @@ export type CreateClientInput = z.input<typeof createClientSchema>;
 export type CreateProjectInput = z.input<typeof createProjectSchema>;
 export type CreateTaskInput = z.input<typeof createTaskSchema>;
 export type EditEntityInput = z.input<typeof entityEditSchema>;
+export type EditClientInput = z.input<typeof clientEditSchema>;
 export type PlanningEditInput = z.input<typeof planningEditSchema>;
 export type SetEntityStatusInput = z.input<typeof entityStatusSchema>;
 export type EntityArchiveInput = z.input<typeof entityArchiveSchema>;
@@ -129,6 +136,7 @@ export interface TrackerState {
   readonly favorites: Favorite[];
   readonly recentEntries: TimeEntryListItem[];
   readonly workActuals: WorkActual[];
+  readonly billingTerms: BillingTerm[];
   readonly activeEntry: TimeEntryListItem | null;
   readonly todayEntries: TimeEntryListItem[];
   readonly todayTotals: TodayTotals;
@@ -200,6 +208,7 @@ export class GetTrackerState {
     private readonly projects: ProjectRepository,
     private readonly tasks: TaskRepository,
     private readonly favorites: FavoriteRepository,
+    private readonly billingTerms: BillingTermRepository,
     private readonly entries: TimeEntryRepository,
     private readonly clock: Clock,
   ) {}
@@ -215,6 +224,7 @@ export class GetTrackerState {
       favorites: this.favorites.listForWorker(worker.id),
       recentEntries: this.entries.listRecent(worker.id, 30),
       workActuals: this.entries.listWorkActuals(worker.id),
+      billingTerms: this.billingTerms.listAll(),
       activeEntry: this.entries.getActive(worker.id),
       todayEntries,
       todayTotals: calculateTodayTotals(todayEntries),
@@ -395,14 +405,15 @@ export class UpdateClient {
     private readonly clock: Clock,
   ) {}
 
-  public execute(rawInput: EditEntityInput): void {
-    const input = entityEditSchema.parse(rawInput);
+  public execute(rawInput: EditClientInput): void {
+    const input = clientEditSchema.parse(rawInput);
     const client = this.clients.getById(input.id);
     if (!client) throw new Error('Choose a client to edit.');
     this.clients.update({
       ...client,
       name: input.name,
       description: input.description,
+      workType: input.workType,
       updatedAt: this.clock.now().toISOString(),
     });
   }
@@ -425,6 +436,7 @@ export class UpdateProject {
       estimatedSeconds: input.estimatedSeconds,
       budgetAmountMinor: input.budgetAmountMinor,
       budgetCurrencyCode: input.budgetCurrencyCode,
+      workTypeOverride: input.workTypeOverride,
       updatedAt: this.clock.now().toISOString(),
     });
   }
@@ -447,6 +459,7 @@ export class UpdateTask {
       estimatedSeconds: input.estimatedSeconds,
       budgetAmountMinor: input.budgetAmountMinor,
       budgetCurrencyCode: input.budgetCurrencyCode,
+      workTypeOverride: input.workTypeOverride,
       updatedAt: this.clock.now().toISOString(),
     });
   }
@@ -672,6 +685,194 @@ export class ToggleFavorite {
   }
 }
 
+const billingTermSchema = z
+  .object({
+    kind: z.enum(['client', 'project', 'task']),
+    entityId: z.string().uuid(),
+    billingModel: z.enum(['inherit', 'none', 'hourly', 'fixed']),
+    hourlyRateMinor: z.number().int().nonnegative().nullable().default(null),
+    fixedAmountMinor: z.number().int().nonnegative().nullable().default(null),
+    currencyCode: z
+      .string()
+      .regex(/^[A-Z]{3}$/)
+      .nullable()
+      .default(null),
+    effectiveFrom: z.string().datetime({ offset: true }),
+  })
+  .refine(
+    (input) => {
+      if (input.billingModel === 'inherit' || input.billingModel === 'none')
+        return (
+          input.hourlyRateMinor === null &&
+          input.fixedAmountMinor === null &&
+          input.currencyCode === null
+        );
+      if (input.billingModel === 'hourly')
+        return (
+          input.hourlyRateMinor !== null &&
+          input.fixedAmountMinor === null &&
+          input.currencyCode !== null
+        );
+      return (
+        input.hourlyRateMinor === null &&
+        input.fixedAmountMinor !== null &&
+        input.currencyCode !== null
+      );
+    },
+    { message: 'Billing values must match the selected model.' },
+  );
+export type SetBillingTermInput = z.input<typeof billingTermSchema>;
+
+export class SetBillingTerm {
+  public constructor(
+    private readonly clients: ClientRepository,
+    private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
+    private readonly billingTerms: BillingTermRepository,
+    private readonly unitOfWork: UnitOfWork,
+    private readonly clock: Clock,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  public execute(rawInput: SetBillingTermInput): void {
+    const input = billingTermSchema.parse(rawInput);
+    if (
+      input.kind === 'client' &&
+      (input.billingModel === 'fixed' || input.billingModel === 'inherit')
+    )
+      throw new Error('Clients support none or hourly billing, not fixed or inherited billing.');
+    if (
+      input.kind !== 'client' &&
+      input.billingModel === 'inherit' &&
+      (input.hourlyRateMinor !== null ||
+        input.fixedAmountMinor !== null ||
+        input.currencyCode !== null)
+    )
+      throw new Error('Inherited billing cannot include its own amount or currency.');
+
+    if (input.kind === 'client') {
+      const client = this.clients.getById(input.entityId);
+      if (!client || client.archivedAt !== null) throw new Error('Choose an active client.');
+    } else if (input.kind === 'project') {
+      const project = this.projects.getById(input.entityId);
+      const client = project ? this.clients.getById(project.clientId) : null;
+      if (!project || project.archivedAt !== null || !client || client.archivedAt !== null)
+        throw new Error('Choose a project under an active client.');
+    } else {
+      const task = this.tasks.getById(input.entityId);
+      const project = task ? this.projects.getById(task.projectId) : null;
+      const client = project ? this.clients.getById(project.clientId) : null;
+      if (
+        !task ||
+        task.archivedAt !== null ||
+        !project ||
+        project.archivedAt !== null ||
+        !client ||
+        client.archivedAt !== null
+      )
+        throw new Error('Choose a task under an active project and client.');
+    }
+
+    const effectiveFrom = new Date(input.effectiveFrom).toISOString();
+    if (new Date(effectiveFrom).getTime() < this.clock.now().getTime())
+      throw new Error('Billing changes cannot be backdated.');
+    const targetMatches = (term: BillingTerm) =>
+      input.kind === 'client'
+        ? term.clientId === input.entityId
+        : input.kind === 'project'
+          ? term.projectId === input.entityId
+          : term.taskId === input.entityId;
+    const terms = this.billingTerms.listAll().filter(targetMatches);
+    const openTerm = terms.find((term) => term.effectiveTo === null);
+    if (openTerm && new Date(effectiveFrom).getTime() <= new Date(openTerm.effectiveFrom).getTime())
+      throw new Error('Choose an effective date after the current term begins.');
+    const newest = terms[0];
+    if (
+      !openTerm &&
+      newest &&
+      new Date(effectiveFrom).getTime() <= new Date(newest.effectiveFrom).getTime()
+    )
+      throw new Error('Choose an effective date after the most recent billing term begins.');
+
+    const now = this.clock.now().toISOString();
+    this.unitOfWork.transaction(() => {
+      if (openTerm) this.billingTerms.closeOpenTerm(openTerm.id, effectiveFrom);
+      if (input.billingModel === 'inherit') return;
+      this.billingTerms.create({
+        id: this.ids.generate(),
+        clientId: input.kind === 'client' ? input.entityId : null,
+        projectId: input.kind === 'project' ? input.entityId : null,
+        taskId: input.kind === 'task' ? input.entityId : null,
+        billingModel: input.billingModel,
+        hourlyRateMinor: input.billingModel === 'hourly' ? input.hourlyRateMinor : null,
+        fixedAmountMinor: input.billingModel === 'fixed' ? input.fixedAmountMinor : null,
+        currencyCode: input.billingModel === 'none' ? null : input.currencyCode,
+        effectiveFrom,
+        effectiveTo: null,
+        createdAt: now,
+      });
+    });
+  }
+}
+
+const billingPreviewSchema = z.object({
+  clientId: z.string().uuid(),
+  projectId: z.string().uuid().nullable().default(null),
+  taskId: z.string().uuid().nullable().default(null),
+  at: z.string().datetime({ offset: true }),
+});
+export type BillingPreviewInput = z.input<typeof billingPreviewSchema>;
+export interface BillingPreview {
+  readonly workType: Client['workType'];
+  readonly workTypeSource: BillingTargetKind;
+  readonly billingTerm: BillingTermView | null;
+  readonly billingSource: BillingTargetKind | 'none';
+}
+
+export class PreviewBilling {
+  public constructor(
+    private readonly clients: ClientRepository,
+    private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
+    private readonly billingTerms: BillingTermRepository,
+  ) {}
+
+  public execute(rawInput: BillingPreviewInput): BillingPreview {
+    const input = billingPreviewSchema.parse(rawInput);
+    const client = this.clients.getById(input.clientId);
+    if (!client) throw new Error('Choose a client for the billing preview.');
+    const project = input.projectId ? this.projects.getById(input.projectId) : null;
+    if (input.projectId && (!project || project.clientId !== client.id))
+      throw new Error('The selected project does not belong to this client.');
+    const task = input.taskId ? this.tasks.getById(input.taskId) : null;
+    if (input.taskId && (!task || !project || task.projectId !== project.id))
+      throw new Error('The selected task does not belong to this project.');
+    const at = new Date(input.at).toISOString();
+    const clientTerm = this.billingTerms.findEffectiveForClient(client.id, at);
+    const projectTerm = project ? this.billingTerms.findEffectiveForProject(project.id, at) : null;
+    const taskTerm = task ? this.billingTerms.findEffectiveForTask(task.id, at) : null;
+    const billingTerm = resolveEntryBillingTerm({
+      client: clientTerm,
+      project: projectTerm,
+      task: taskTerm,
+    });
+    return {
+      workType: resolveWorkType({
+        client: client.workType,
+        project: project?.workTypeOverride ?? null,
+        task: task?.workTypeOverride ?? null,
+      }),
+      workTypeSource: task?.workTypeOverride
+        ? 'task'
+        : project?.workTypeOverride
+          ? 'project'
+          : 'client',
+      billingTerm,
+      billingSource: taskTerm ? 'task' : projectTerm ? 'project' : clientTerm ? 'client' : 'none',
+    };
+  }
+}
+
 export class StartTimer {
   public constructor(
     private readonly workers: WorkerRepository,
@@ -715,10 +916,11 @@ export class StartTimer {
     const settings = this.settings.get();
     const clientTerm = this.billingTerms.findEffectiveForClient(client.id, now);
     const projectTerm = this.billingTerms.findEffectiveForProject(project.id, now);
+    const taskTerm = task ? this.billingTerms.findEffectiveForTask(task.id, now) : null;
     const effectiveTerm = resolveEntryBillingTerm({
       client: clientTerm,
       project: projectTerm,
-      task: null,
+      task: taskTerm,
     });
     const billingModel = effectiveTerm?.billingModel ?? 'none';
     const entry: TimeEntry = {
@@ -943,7 +1145,7 @@ export class CreateManualTimeEntry {
     const effectiveTerm = resolveEntryBillingTerm({
       client: this.billingTerms.findEffectiveForClient(client.id, startedAt),
       project: this.billingTerms.findEffectiveForProject(project.id, startedAt),
-      task: null,
+      task: task ? this.billingTerms.findEffectiveForTask(task.id, startedAt) : null,
     });
     const billingModel = effectiveTerm?.billingModel ?? 'none';
     const calculated = calculateClosedTimeEntry({

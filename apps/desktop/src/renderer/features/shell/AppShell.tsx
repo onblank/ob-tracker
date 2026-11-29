@@ -4,6 +4,7 @@ import obTrackerLogo from '../../assets/brand/ob-tracker-logo.svg';
 import poweredByOnBlank from '../../assets/brand/powered-by-onblank.svg';
 import {
   ClientsView,
+  BillingView,
   DashboardView,
   ProjectsView,
   TasksView,
@@ -18,6 +19,7 @@ const NAVIGATION = [
   'Clients',
   'Projects',
   'Tasks',
+  'Billing',
   'Reports',
   'Import / Export',
   'Backups',
@@ -112,6 +114,15 @@ export function AppShell({ state }: { state: BootstrapState }) {
           onToggleFavorite={(id) =>
             mutate(() => window.obTracker.toggleFavorite({ kind: 'task', entityId: id }))
           }
+        />
+      );
+    if (active === 'Billing')
+      return (
+        <BillingView
+          tracker={tracker}
+          busy={busy}
+          onSetTerm={(input) => mutate(() => window.obTracker.setBillingTerm(input))}
+          onPreview={(input) => window.obTracker.previewBilling(input)}
         />
       );
     if (active === 'Timer')

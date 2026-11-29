@@ -87,6 +87,8 @@ export interface BillingTerm {
   readonly createdAt: string;
 }
 
+export type BillingTargetKind = 'client' | 'project' | 'task';
+
 export interface TimeEntry {
   readonly id: string;
   readonly workerId: string;
@@ -189,9 +191,12 @@ export interface FavoriteRepository {
   delete(workerId: string, kind: Favorite['kind'], entityId: string): void;
 }
 export interface BillingTermRepository {
+  listAll(): BillingTerm[];
   findEffectiveForClient(clientId: string, at: string): BillingTerm | null;
   findEffectiveForProject(projectId: string, at: string): BillingTerm | null;
+  findEffectiveForTask(taskId: string, at: string): BillingTerm | null;
   create(input: BillingTerm): void;
+  closeOpenTerm(id: string, effectiveTo: string): void;
 }
 export interface TimeEntryRepository {
   getActive(workerId: string): TimeEntryListItem | null;

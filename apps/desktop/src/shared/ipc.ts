@@ -9,12 +9,15 @@ import type {
   DailyHistory,
   GetDailyHistoryInput,
   CreateTaskInput,
-  EditEntityInput,
   EntityArchiveInput,
   SetEntityStatusInput,
   TrackerState,
   PlanningEditInput,
   ToggleFavoriteInput,
+  EditClientInput,
+  SetBillingTermInput,
+  BillingPreviewInput,
+  BillingPreview,
 } from '@obt/application';
 
 export const IPC = {
@@ -36,6 +39,8 @@ export const IPC = {
   taskArchive: 'task:archive',
   taskRestore: 'task:restore',
   favoriteToggle: 'favorite:toggle',
+  billingSetTerm: 'billing:set-term',
+  billingPreview: 'billing:preview',
   timerStart: 'timer:start',
   timerSwitch: 'timer:switch',
   timerStop: 'timer:stop',
@@ -52,7 +57,7 @@ export interface ObTrackerDesktopApi {
   createClient(input: CreateClientInput): Promise<TrackerState>;
   createProject(input: CreateProjectInput): Promise<TrackerState>;
   createTask(input: CreateTaskInput): Promise<TrackerState>;
-  updateClient(input: EditEntityInput): Promise<TrackerState>;
+  updateClient(input: EditClientInput): Promise<TrackerState>;
   archiveClient(input: EntityArchiveInput): Promise<TrackerState>;
   restoreClient(input: EntityArchiveInput): Promise<TrackerState>;
   updateProject(input: PlanningEditInput): Promise<TrackerState>;
@@ -64,6 +69,8 @@ export interface ObTrackerDesktopApi {
   archiveTask(input: EntityArchiveInput): Promise<TrackerState>;
   restoreTask(input: EntityArchiveInput): Promise<TrackerState>;
   toggleFavorite(input: ToggleFavoriteInput): Promise<TrackerState>;
+  setBillingTerm(input: SetBillingTermInput): Promise<TrackerState>;
+  previewBilling(input: BillingPreviewInput): Promise<BillingPreview>;
   startTimer(input: StartTimerInput): Promise<TrackerState>;
   switchTimer(input: StartTimerInput): Promise<TrackerState>;
   stopTimer(): Promise<TrackerState>;

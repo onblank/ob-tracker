@@ -48,6 +48,14 @@ Effective term: `Task > Project > Client > none`.
 
 Client may define `none`/`hourly`, never fixed. Project/Task may define fixed.
 
+Billing terms are effective-dated and immutable after creation, except that an open term may be
+closed once at the next term's effective instant. Changes cannot be backdated. Choosing
+`Inherit from parent` closes the local term without creating a replacement, so resolution resumes
+at the nearest ancestor with an effective term. A preview resolves both work type and billing at a
+chosen instant; it does not modify entries. New timer/manual entries snapshot the effective Task,
+Project or Client term at their start instant, preserving historical terms if configuration changes
+later.
+
 Fixed Project value is base contract scope. Explicit child billing is additional scope; inherited child work is already included. Fixed `0` is an explicit zero extra, not inheritance.
 
 OB-Tracker reports tracked/billable/contract values, not accounting revenue recognition.

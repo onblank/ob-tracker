@@ -76,7 +76,11 @@ entries or distorted totals.
 
 - [ ] **4.1 — Effective-dated billing.** Manage inherited work types and Client/Project/Task
       billing terms. Preview the resolved terms and verify that subsequent edits leave older
-      snapshots intact.
+      snapshots intact. Implemented on `feature/billing-effective-dates`: terms can be changed at
+      Client/Project/Task scope, inheritance resumes by ending the local term, previews resolve
+      both work type and billing at a selected instant, and timer/manual entry creation now reads
+      Task terms. Typecheck passes; keep this item open until the stacked PRs are integrated and
+      this branch is validated on `dev`.
 - [ ] **4.2 — Reports and CSV.** Verify daily/weekly/monthly totals, raw and rounded durations,
       calculated hourly and fixed contract values against representative records. Keep these values
       distinct from recognized revenue. Export generic CSV
