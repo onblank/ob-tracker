@@ -25,6 +25,11 @@ existing app data directory during upgrade.
    not transferred.
 8. Disconnect the network during the tracking, backup, restore and interchange checks. The installed
    product must not require a connection.
+9. With the packaged app registered for `.obtracker`, open an archive from the file manager while
+   OB-Tracker is closed. Confirm the app starts and shows the ordinary validated preview. Cancel
+   once and confirm no records changed; repeat and import. Then open another archive while
+   OB-Tracker is already running: it must focus the existing instance, ask for confirmation and
+   refresh the visible data after import. A damaged archive must be rejected without changing data.
 
 Do not simulate interruption by editing a live database or restore marker manually. Recovery from an
 interrupted restore is covered by the local SQLite integration tests; record a separate native
@@ -32,12 +37,12 @@ recovery test only when a supported, controlled fixture exists.
 
 ## Platform evidence
 
-| Platform              | Install | Upgrade/data retained | Tracking + tray | Backup/restore | Interchange | Offline | Evidence / notes |
-| --------------------- | ------- | --------------------- | --------------- | -------------- | ----------- | ------- | ---------------- |
-| Windows x64 / NSIS    | pending | pending               | pending         | pending        | pending     | pending |                  |
-| macOS universal / DMG | pending | pending               | pending         | pending        | pending     | pending |                  |
-| Linux x64 / AppImage  | pending | pending               | pending         | pending        | pending     | pending |                  |
-| Linux x64 / Debian    | pending | pending               | pending         | pending        | pending     | pending |                  |
+| Platform              | Install | Upgrade/data retained | Tracking + tray | Backup/restore | Interchange | File association | Offline | Evidence / notes |
+| --------------------- | ------- | --------------------- | --------------- | -------------- | ----------- | ---------------- | ------- | ---------------- |
+| Windows x64 / NSIS    | pending | pending               | pending         | pending        | pending     | pending          | pending |                  |
+| macOS universal / DMG | pending | pending               | pending         | pending        | pending     | pending          | pending |                  |
+| Linux x64 / AppImage  | pending | pending               | pending         | pending        | pending     | pending          | pending |                  |
+| Linux x64 / Debian    | pending | pending               | pending         | pending        | pending     | pending          | pending |                  |
 
 For every row, include test date, OS/build, architecture, source version, candidate version,
 installer filename and SHA-256. Attach screenshots or concise logs for install/upgrade and each app
@@ -45,11 +50,14 @@ flow. AppImage and Debian are separate distribution targets and both need a smok
 
 ## Current local artifact evidence
 
-- macOS universal DMG built locally from the current stacked branch.
+- macOS universal DMG built locally from the OS file-association branch; it includes `.obtracker`
+  registration and the single-instance import routing.
+- Artifact: `apps/desktop/release/OB-Tracker-0.2.0-mac-universal.dmg` (236 MiB, generated
+  2026-11-29).
 - `hdiutil verify apps/desktop/release/OB-Tracker-0.2.0-mac-universal.dmg` passed.
-- SHA-256: `b61a1c4311193b7b057d94a1e948be260e472d9e3a0a2a5393fd6717ebe86c21`.
-- This build artifact has not yet been installed or exercised as an end-user app. It is unsigned and
-  is not evidence of an upgrade or runtime acceptance.
+- SHA-256: `14005333abea8bc2fc853b012d20beae3be3f3c922309b9a95ee34202577f139`.
+- The artifact has not been installed or opened. It is unsigned and is not evidence of an upgrade,
+  file-association behavior or runtime acceptance.
 - Windows NSIS, Linux AppImage and Debian installation/upgrade runs remain pending on those OSes.
 
 ## Limitations
