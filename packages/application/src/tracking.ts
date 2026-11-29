@@ -1048,7 +1048,7 @@ export class StartTimer {
 
   public execute(
     rawInput: StartTimerInput,
-    options: { readonly switchCurrent?: boolean } = {},
+    options: { readonly switchCurrent?: boolean; readonly closeCurrentAt?: Date } = {},
   ): TimeEntry {
     const input = startTimerSchema.parse(rawInput);
     const worker = this.workers.getLocal();
@@ -1056,6 +1056,7 @@ export class StartTimer {
     const active = this.entries.getActive(worker.id);
     if (active && !options.switchCurrent)
       throw new Error('Stop the current timer before starting another.');
+    if (options.closeCurrentAt && !active) throw new Error('There is no active timer to split.');
     const project = this.projects.getById(input.projectId);
     if (!project || project.archivedAt !== null) throw new Error('Choose an active project.');
     if (project.status === 'completed')
@@ -1069,7 +1070,15 @@ export class StartTimer {
     if (task?.status === 'completed')
       throw new Error('Reopen the completed task before tracking time.');
 
-    const now = this.clock.now().toISOString();
+    const nowDate = this.clock.now();
+    const now = nowDate.toISOString();
+    if (options.closeCurrentAt) {
+      if (
+        options.closeCurrentAt.getTime() <= new Date(active!.startedAt).getTime() ||
+        options.closeCurrentAt.getTime() > nowDate.getTime()
+      )
+        throw new Error('The idle boundary must fall within the active timer.');
+    }
     const zone = this.timeZone.current();
     const settings = this.settings.get();
     const clientTerm = this.billingTerms.findEffectiveForClient(client.id, now);
@@ -1116,8 +1125,16 @@ export class StartTimer {
     };
 
     return this.unitOfWork.transaction(() => {
-      if (active)
-        this.entries.close(closeEntryInput(active, new Date(now), this.timeZone, 'switch_task'));
+      if (active) {
+        this.entries.close(
+          closeEntryInput(
+            active,
+            options.closeCurrentAt ?? nowDate,
+            this.timeZone,
+            options.closeCurrentAt ? 'idle_split' : 'switch_task',
+          ),
+        );
+      }
       this.entries.create(entry);
       if (project.status === 'not_started') this.projects.markInProgress(project.id, now);
       if (task?.status === 'not_started') this.tasks.markInProgress(task.id, now);
@@ -1155,6 +1172,39 @@ export class StopTimer {
   }
 }
 
+const stopTimerAtSchema = z.object({
+  activeEntryId: z.string().uuid(),
+  endedAt: z.string().datetime({ offset: true }),
+});
+export type StopTimerAtInput = z.input<typeof stopTimerAtSchema>;
+
+export class StopTimerAt {
+  public constructor(
+    private readonly workers: WorkerRepository,
+    private readonly entries: TimeEntryRepository,
+    private readonly unitOfWork: UnitOfWork,
+    private readonly clock: Clock,
+    private readonly timeZone: TimeZoneProvider,
+  ) {}
+
+  public execute(rawInput: StopTimerAtInput): void {
+    const input = stopTimerAtSchema.parse(rawInput);
+    const worker = this.workers.getLocal();
+    if (!worker) throw new Error('Complete onboarding before resolving idle time.');
+    const active = this.entries.getActive(worker.id);
+    if (!active || active.id !== input.activeEntryId)
+      throw new Error('The timer changed before idle time could be resolved.');
+    const endedAt = new Date(input.endedAt);
+    const now = this.clock.now();
+    if (endedAt.getTime() <= new Date(active.startedAt).getTime())
+      throw new Error('Idle time must end after the active timer started.');
+    if (endedAt.getTime() > now.getTime()) throw new Error('Idle time cannot end in the future.');
+    this.unitOfWork.transaction(() =>
+      this.entries.close(closeEntryInput(active, endedAt, this.timeZone, 'idle_split')),
+    );
+  }
+}
+
 export class MonitorActiveTimer {
   private previousSample: { readonly wallMs: number; readonly monotonicMs: number } | null = null;
 
@@ -1167,7 +1217,9 @@ export class MonitorActiveTimer {
     private readonly timeZone: TimeZoneProvider,
   ) {}
 
-  public check(): 'inactive' | 'active' | 'auto_stopped' | 'clock_changed' {
+  public check(
+    options: { readonly suppressClockDrift?: boolean } = {},
+  ): 'inactive' | 'active' | 'auto_stopped' | 'clock_changed' {
     const now = this.clock.now();
     const monotonicMs = this.clock.monotonicMilliseconds();
     const worker = this.workers.getLocal();
@@ -1195,7 +1247,7 @@ export class MonitorActiveTimer {
       return 'auto_stopped';
     }
 
-    if (this.previousSample) {
+    if (!options.suppressClockDrift && this.previousSample) {
       const wallElapsedMs = now.getTime() - this.previousSample.wallMs;
       const monotonicElapsedMs = monotonicMs - this.previousSample.monotonicMs;
       const driftMs = wallElapsedMs - monotonicElapsedMs;

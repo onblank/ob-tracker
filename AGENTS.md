@@ -42,10 +42,11 @@ This is an independent pnpm/Turborepo repository with the Electron desktop shell
 package boundaries, SQLite migrations, domain policies/tests, a documented `.obtracker` v1 contract
 and native packaging configuration. The renderer currently implements onboarding, timer switching,
 daily history, Client/Project/Task lifecycle, optional Task tracking, local favorites, recency-based
-selection, planning estimates/budgets, hierarchy search/status filters, effective-dated billing and
-day/week/month reports with generic CSV export. Iterations 3.1–4.2 are under open PRs and still
-require integration validation on `dev`; other navigation areas remain planned foundations. There is
-no Central importer or runtime connection in this repository.
+selection, planning estimates/budgets, hierarchy search/status filters, effective-dated billing,
+day/week/month reports with generic CSV export, idle resolution and configurable tray/shortcut
+controls. Iterations 3.1–5.1 are under open PRs and still require integration validation on `dev`;
+other navigation areas remain planned foundations. There is no Central importer or runtime
+connection in this repository.
 
 Central has a separate internal browser app at `../central/apps/tracker` for authenticated onBlank
 workers. It may reproduce relevant product workflows and domain semantics, but it is not this

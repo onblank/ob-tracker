@@ -26,6 +26,8 @@ import {
   MonitorActiveTimer,
   StartTimer,
   StopTimer,
+  StopTimerAt,
+  UpdateDesktopPreferences,
   SwitchTimer,
 } from '@obt/application';
 import type { Clock, IdGenerator, TimeZoneProvider } from '@obt/contracts';
@@ -985,6 +987,91 @@ describe('report periods and billing values', () => {
       totals: { trackedSeconds: 2400, roundedSeconds: 2700 },
       hourlyAmounts: [{ amountMinor: 1500 }],
       fixedContracts: [{ amountMinor: 300000 }],
+    });
+    db.close();
+  });
+});
+
+describe('idle timer resolution', () => {
+  it('closes the persisted active entry at the chosen idle boundary', () => {
+    const db = makeDb();
+    seedHierarchy(db);
+    const workers = new SqliteWorkerRepository(db);
+    const clients = new SqliteClientRepository(db);
+    const projects = new SqliteProjectRepository(db);
+    const tasks = new SqliteTaskRepository(db);
+    const billingTerms = new SqliteBillingTermRepository(db);
+    const entries = new SqliteTimeEntryRepository(db);
+    const settings = new SqliteSettingsRepository(db);
+    const unitOfWork = new SqliteUnitOfWork(db);
+    const clock = new MutableClock(new Date('2026-09-15T10:00:00.000Z'));
+    const preferences = new UpdateDesktopPreferences(settings).execute({
+      idleDetectionEnabled: true,
+      idleThresholdSeconds: 3_600,
+      globalShortcut: null,
+      minimizeToTray: false,
+    });
+    expect(preferences).toMatchObject({
+      idleDetectionEnabled: true,
+      idleThresholdSeconds: 3_600,
+      globalShortcut: null,
+      minimizeToTray: false,
+    });
+    expect(() =>
+      new UpdateDesktopPreferences(settings).execute({
+        idleDetectionEnabled: true,
+        idleThresholdSeconds: 86_401,
+        globalShortcut: null,
+        minimizeToTray: false,
+      }),
+    ).toThrow();
+    const generatedIds = new SequenceIds();
+    const timer = new StartTimer(
+      workers,
+      clients,
+      projects,
+      tasks,
+      billingTerms,
+      entries,
+      settings,
+      unitOfWork,
+      clock,
+      fixedTimeZone,
+      generatedIds,
+    );
+    const active = timer.execute({ projectId: ids.project });
+    const stopAt = new StopTimerAt(workers, entries, unitOfWork, clock, fixedTimeZone);
+    clock.set('2026-09-15T10:00:30.000Z');
+    stopAt.execute({
+      activeEntryId: active.id,
+      endedAt: '2026-09-15T10:00:20.000Z',
+    });
+
+    expect(entries.getActive(ids.worker)).toBeNull();
+    expect(entries.getById(ids.worker, active.id)).toMatchObject({
+      endedAt: '2026-09-15T10:00:20.000Z',
+      stopReason: 'idle_split',
+      rawDurationSeconds: 20,
+    });
+    expect(() =>
+      stopAt.execute({ activeEntryId: active.id, endedAt: '2026-09-15T10:00:25.000Z' }),
+    ).toThrow(/timer changed/);
+
+    clock.set('2026-09-15T10:01:00.000Z');
+    const beforeSplit = timer.execute({ projectId: ids.project, taskId: ids.task });
+    clock.set('2026-09-15T10:03:00.000Z');
+    const afterSplit = timer.execute(
+      { projectId: ids.project, taskId: ids.task, note: 'Resumed after idle' },
+      { switchCurrent: true, closeCurrentAt: new Date('2026-09-15T10:01:30.000Z') },
+    );
+    expect(entries.getById(ids.worker, beforeSplit.id)).toMatchObject({
+      endedAt: '2026-09-15T10:01:30.000Z',
+      stopReason: 'idle_split',
+    });
+    expect(entries.getActive(ids.worker)).toMatchObject({
+      id: afterSplit.id,
+      startedAt: '2026-09-15T10:03:00.000Z',
+      note: 'Resumed after idle',
     });
     db.close();
   });

@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { BootstrapState, TrackerState } from '@obt/application';
+import type { AppSettings } from '@obt/settings';
 import obTrackerLogo from '../../assets/brand/ob-tracker-logo.svg';
 import poweredByOnBlank from '../../assets/brand/powered-by-onblank.svg';
 import { ReportsView } from '../reports/ReportsView';
+import { SettingsView } from '../settings/SettingsView';
 import {
   ClientsView,
   BillingView,
@@ -31,16 +33,39 @@ const NAVIGATION = [
 export function AppShell({ state }: { state: BootstrapState }) {
   const [active, setActive] = useState<(typeof NAVIGATION)[number]>('Dashboard');
   const [tracker, setTracker] = useState<TrackerState | null>(null);
+  const [preferences, setPreferences] = useState<AppSettings>(state.settings);
+  const [savingPreferences, setSavingPreferences] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let mounted = true;
     window.obTracker
       .getTrackerState()
-      .then(setTracker)
+      .then((value) => {
+        if (mounted) setTracker(value);
+      })
       .catch((reason: unknown) => {
-        setError(reason instanceof Error ? reason.message : 'Unable to load local tracker data.');
+        if (mounted)
+          setError(reason instanceof Error ? reason.message : 'Unable to load local tracker data.');
       });
+    const removeTimerListener = window.obTracker.onTimerStateChanged(() => {
+      window.obTracker
+        .getTrackerState()
+        .then((value) => {
+          if (mounted) setTracker(value);
+        })
+        .catch((reason: unknown) => {
+          if (mounted)
+            setError(reason instanceof Error ? reason.message : 'Unable to refresh timer state.');
+        });
+    });
+    const removeOpenTimerListener = window.obTracker.onOpenTimer(() => setActive('Timer'));
+    return () => {
+      mounted = false;
+      removeTimerListener();
+      removeOpenTimerListener();
+    };
   }, []);
 
   async function mutate(operation: () => Promise<TrackerState>): Promise<boolean> {
@@ -132,6 +157,24 @@ export function AppShell({ state }: { state: BootstrapState }) {
           tracker={tracker}
           onLoad={(input) => window.obTracker.getTimeReport(input)}
           onExport={(input) => window.obTracker.exportTimeReportCsv(input)}
+        />
+      );
+    if (active === 'Settings')
+      return (
+        <SettingsView
+          settings={preferences}
+          busy={savingPreferences}
+          onSave={async (input) => {
+            setSavingPreferences(true);
+            setError(null);
+            try {
+              const result = await window.obTracker.updateDesktopPreferences(input);
+              setPreferences(result.settings);
+              return result;
+            } finally {
+              setSavingPreferences(false);
+            }
+          }}
         />
       );
     if (active === 'Timer')

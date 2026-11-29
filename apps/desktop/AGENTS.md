@@ -55,7 +55,10 @@ Support Windows, macOS and Linux for:
 - app data paths
 - packaging
 
-Default global shortcut: `CommandOrControl+Shift+T`. Registration failure must be surfaced rather than overriding a conflict.
+Default global shortcut: `CommandOrControl+Shift+T`. When a timer is active it stops through the
+persisted StopTimer use case; otherwise it opens Timer so the user can select work. Tray Stop uses
+the same StopTimer use case. Registration failure must be surfaced rather than overriding a
+conflict. The Settings screen owns idle threshold, shortcut and minimize-to-tray preferences.
 
 Closing the main window hides to tray when configured. Explicit Quit exits the process; a persisted active timer remains logically active and is recovered/auto-stopped on next start.
 

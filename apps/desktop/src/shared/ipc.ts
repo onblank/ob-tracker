@@ -19,8 +19,10 @@ import type {
   BillingPreviewInput,
   BillingPreview,
   GetTimeReportInput,
+  UpdateDesktopPreferencesInput,
 } from '@obt/application';
 import type { TimeReport } from '@obt/contracts';
+import type { AppSettings } from '@obt/settings';
 
 export const IPC = {
   bootstrapGet: 'bootstrap:get',
@@ -51,6 +53,9 @@ export const IPC = {
   historyGetDay: 'history:get-day',
   reportGet: 'report:get',
   reportExportCsv: 'report:export-csv',
+  desktopPreferencesUpdate: 'desktop-preferences:update',
+  timerStateChanged: 'timer:state-changed',
+  navigationOpenTimer: 'navigation:open-timer',
   windowHide: 'window:hide',
 } as const;
 
@@ -83,5 +88,11 @@ export interface ObTrackerDesktopApi {
   getDailyHistory(date: GetDailyHistoryInput): Promise<DailyHistory>;
   getTimeReport(input: GetTimeReportInput): Promise<TimeReport>;
   exportTimeReportCsv(input: GetTimeReportInput): Promise<boolean>;
+  updateDesktopPreferences(input: UpdateDesktopPreferencesInput): Promise<{
+    settings: AppSettings;
+    shortcutError: string | null;
+  }>;
+  onTimerStateChanged(listener: () => void): () => void;
+  onOpenTimer(listener: () => void): () => void;
   hideWindow(): Promise<void>;
 }

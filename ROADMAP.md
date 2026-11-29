@@ -100,6 +100,14 @@ entries or distorted totals.
 
 - [ ] **5.1 — Idle and desktop controls.** Route idle resolution, tray actions and shortcuts
       through the same persisted timer rules. Verify user choices and surface registration failures.
+      Implemented on `feature/idle-desktop-controls`: idle choices keep the full interval, close at
+      the idle boundary, or atomically split and resume at the current time. OS suspend/resume is
+      considered, with auto-stop taking precedence. Settings now configure idle threshold, shortcut
+      and minimize-to-tray behavior; tray stop and the global shortcut use the persisted StopTimer
+      use case, and the shortcut opens Timer when no timer is active. Registration failures are
+      shown on startup and in Settings. `pnpm check` passes (format, lint, typecheck, 23 tests and
+      desktop build); keep this item open until the stacked PRs are integrated and this branch is
+      validated on `dev`.
 - [ ] **5.2 — Local backup and restore.** Verify versioned, consistent SQLite backups, reminders,
       retention and recovery after interrupted writes. Restore into an isolated profile and compare key records.
 - [ ] **5.3 — Portable interchange.** Exercise version/hash validation and transactional

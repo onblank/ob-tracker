@@ -519,6 +519,35 @@ select:focus {
   margin: 0;
   padding: 10px 14px;
 }
+.settings-workspace {
+  display: grid;
+  gap: 18px;
+  max-width: 760px;
+}
+.settings-intro {
+  min-height: auto;
+}
+.settings-form {
+  position: static;
+}
+.settings-form .settings-check {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+}
+.settings-form input[type='checkbox'] {
+  accent-color: var(--onblank-blue);
+  height: 17px;
+  margin: 0;
+  width: 17px;
+}
+.settings-form small,
+.settings-message {
+  color: #687386;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: -10px 0 0;
+}
 .workspace-error {
   margin: -18px 0 18px;
 }

@@ -31,6 +31,17 @@ const api: ObTrackerDesktopApi = {
   getDailyHistory: (date) => ipcRenderer.invoke(IPC.historyGetDay, date),
   getTimeReport: (input) => ipcRenderer.invoke(IPC.reportGet, input),
   exportTimeReportCsv: (input) => ipcRenderer.invoke(IPC.reportExportCsv, input),
+  updateDesktopPreferences: (input) => ipcRenderer.invoke(IPC.desktopPreferencesUpdate, input),
+  onTimerStateChanged: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on(IPC.timerStateChanged, handler);
+    return () => ipcRenderer.removeListener(IPC.timerStateChanged, handler);
+  },
+  onOpenTimer: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on(IPC.navigationOpenTimer, handler);
+    return () => ipcRenderer.removeListener(IPC.navigationOpenTimer, handler);
+  },
   hideWindow: () => ipcRenderer.invoke(IPC.windowHide),
 };
 

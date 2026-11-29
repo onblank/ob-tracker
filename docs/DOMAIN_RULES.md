@@ -118,6 +118,11 @@ While running, compare wall time with monotonic elapsed time. Material manual cl
 
 Enabled by default at 120 minutes. Never silently remove idle time. User chooses whether to keep, stop at idle start, or remove the gap and continue. Removing a gap creates separate contiguous entries. Auto-stop takes precedence.
 
+The desktop checks OS idle duration and suspend/resume events. Choosing to remove idle time closes
+the current entry at the idle boundary and starts a new entry when the user returns in one database
+transaction; the original work selection and note carry forward, while billing/work snapshots are
+resolved again for the resumed entry. A stale idle prompt cannot stop a different active timer.
+
 ## Rounding
 
 Raw duration is immutable factual time. Billing rounding is a derived/snapshotted billing duration with modes `none`, `nearest`, `up`, `down` and increments `1/5/6/10/15/30/60` minutes.

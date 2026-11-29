@@ -76,4 +76,23 @@ export class CompleteOnboarding {
   }
 }
 
+const desktopPreferencesSchema = z.object({
+  idleDetectionEnabled: z.boolean(),
+  idleThresholdSeconds: z.number().int().min(60).max(86_400),
+  globalShortcut: z.string().trim().min(1).max(80).nullable(),
+  minimizeToTray: z.boolean(),
+});
+export type UpdateDesktopPreferencesInput = z.input<typeof desktopPreferencesSchema>;
+
+export class UpdateDesktopPreferences {
+  public constructor(private readonly settings: SettingsRepository) {}
+
+  public execute(rawInput: UpdateDesktopPreferencesInput): AppSettings {
+    const input = desktopPreferencesSchema.parse(rawInput);
+    const next = settingsSchema.parse({ ...this.settings.get(), ...input });
+    this.settings.update(next);
+    return next;
+  }
+}
+
 export * from './tracking';

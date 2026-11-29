@@ -6,8 +6,10 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  powerMonitor,
   Tray,
 } from 'electron';
+import type { MessageBoxOptions } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
@@ -41,6 +43,8 @@ import {
   ToggleFavorite,
   SetBillingTerm,
   PreviewBilling,
+  StopTimerAt,
+  UpdateDesktopPreferences,
 } from '@obt/application';
 import type {
   CompleteOnboardingInput,
@@ -58,6 +62,7 @@ import type {
   ManualTimeEntryInput,
   EditTimeEntryInput,
   GetTimeReportInput,
+  UpdateDesktopPreferencesInput,
 } from '@obt/application';
 import type { Clock, IdGenerator, TimeZoneProvider } from '@obt/contracts';
 import {
@@ -122,27 +127,56 @@ function showMainWindow(): void {
   mainWindow.focus();
 }
 
-function createTray(): void {
+function openTimerView(): void {
+  showMainWindow();
+  mainWindow?.webContents.send(IPC.navigationOpenTimer);
+}
+
+function sendTimerStateChanged(): void {
+  mainWindow?.webContents.send(IPC.timerStateChanged);
+}
+
+function showAppMessageBox(options: MessageBoxOptions) {
+  return mainWindow ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options);
+}
+
+function registerGlobalShortcut(shortcut: string | null, onTrigger: () => void): string | null {
+  globalShortcut.unregisterAll();
+  if (!shortcut) return null;
+  try {
+    return globalShortcut.register(shortcut, onTrigger)
+      ? null
+      : 'The shortcut is already in use or is not supported by the operating system.';
+  } catch (error) {
+    return error instanceof Error ? error.message : 'The shortcut is invalid or unavailable.';
+  }
+}
+
+function createTray(hasActiveTimer: () => boolean, stopActiveTimer: () => void): () => void {
   const icon = nativeImage.createFromPath(getTrayIconPath());
   tray = new Tray(icon);
   tray.setToolTip('OB-Tracker');
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: 'Open OB-Tracker', click: showMainWindow },
-      { type: 'separator' },
-      {
-        label: 'Quit',
-        click: () => {
-          isQuitting = true;
-          app.quit();
+  const updateMenu = () =>
+    tray?.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: 'Open Timer', click: openTimerView },
+        { label: 'Stop active timer', enabled: hasActiveTimer(), click: stopActiveTimer },
+        { type: 'separator' },
+        {
+          label: 'Quit',
+          click: () => {
+            isQuitting = true;
+            app.quit();
+          },
         },
-      },
-    ]),
-  );
+      ]),
+    );
+  updateMenu();
   tray.on('double-click', showMainWindow);
+  return updateMenu;
 }
 
-async function createWindow(): Promise<BrowserWindow> {
+async function createWindow(shouldMinimizeToTray: () => boolean): Promise<BrowserWindow> {
   const window = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -160,9 +194,13 @@ async function createWindow(): Promise<BrowserWindow> {
   });
 
   window.on('close', (event) => {
-    if (!isQuitting) {
+    if (isQuitting) return;
+    if (shouldMinimizeToTray()) {
       event.preventDefault();
       window.hide();
+    } else {
+      isQuitting = true;
+      app.quit();
     }
   });
   window.once('ready-to-show', () => window.show());
@@ -270,13 +308,6 @@ async function start(): Promise<void> {
     timeZone,
   );
   timerMonitor.check();
-  const timerMonitorHandle = setInterval(() => {
-    try {
-      timerMonitor.check();
-    } catch (error) {
-      console.error('Failed to monitor the active timer', error);
-    }
-  }, 5_000);
   const createManualTimeEntry = new CreateManualTimeEntry(
     workers,
     clients,
@@ -291,6 +322,160 @@ async function start(): Promise<void> {
     ids,
   );
   const editTimeEntry = new EditTimeEntry(workers, entries, settings, unitOfWork, clock, timeZone);
+  const stopTimerAt = new StopTimerAt(workers, entries, unitOfWork, clock, timeZone);
+  const updateDesktopPreferences = new UpdateDesktopPreferences(settings);
+
+  let idleEpisode: { readonly entryId: string; readonly idleStartedAt: Date } | null = null;
+  let idleDialogOpen = false;
+  let suspendedAt: Date | null = null;
+
+  function activeEntry() {
+    const worker = workers.getLocal();
+    return worker ? entries.getActive(worker.id) : null;
+  }
+
+  function hasActiveTimer(): boolean {
+    return activeEntry() !== null;
+  }
+
+  function stopActiveTimer(): void {
+    if (!hasActiveTimer()) return;
+    try {
+      stopTimer.execute();
+      timerMonitor.check({ suppressClockDrift: true });
+      sendTimerStateChanged();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to stop the timer.';
+      void showAppMessageBox({
+        type: 'error',
+        title: 'Timer could not be stopped',
+        message,
+      });
+    }
+  }
+
+  function onGlobalShortcut(): void {
+    if (hasActiveTimer()) stopActiveTimer();
+    else openTimerView();
+  }
+
+  function checkIdle(): boolean {
+    const active = activeEntry();
+    const preferences = settings.get();
+    if (!active || !preferences.idleDetectionEnabled) {
+      idleEpisode = null;
+      return false;
+    }
+    if (idleEpisode && idleEpisode.entryId !== active.id) idleEpisode = null;
+
+    const idleSeconds = powerMonitor.getSystemIdleTime();
+    if (!idleEpisode && idleSeconds >= preferences.idleThresholdSeconds) {
+      const inferredIdleStart = clock.now().getTime() - idleSeconds * 1_000;
+      const earliestValidEnd = new Date(active.startedAt).getTime() + 1;
+      idleEpisode = {
+        entryId: active.id,
+        idleStartedAt: new Date(Math.max(inferredIdleStart, earliestValidEnd)),
+      };
+    }
+    if (!idleEpisode) return false;
+    if (idleDialogOpen || idleSeconds >= preferences.idleThresholdSeconds) return true;
+
+    const episode = idleEpisode;
+    idleDialogOpen = true;
+    showMainWindow();
+    void showAppMessageBox({
+      type: 'question',
+      title: 'Resolve idle time',
+      message: 'OB-Tracker detected a long idle period while your timer was running.',
+      detail: `The timer started at ${new Date(active.startedAt).toLocaleString()}. Choose whether to keep the time after ${episode.idleStartedAt.toLocaleString()}.`,
+      buttons: ['End at idle start', 'Remove idle gap and continue', 'Keep all time'],
+      defaultId: 2,
+      cancelId: 2,
+      noLink: true,
+    })
+      .then(({ response }) => {
+        const current = activeEntry();
+        if (response === 0 && current?.id === episode.entryId) {
+          stopTimerAt.execute({
+            activeEntryId: episode.entryId,
+            endedAt: episode.idleStartedAt.toISOString(),
+          });
+          sendTimerStateChanged();
+        } else if (response === 1 && current?.id === episode.entryId) {
+          startTimer.execute(
+            {
+              projectId: current.projectId,
+              taskId: current.taskId,
+              note: current.note,
+            },
+            { switchCurrent: true, closeCurrentAt: episode.idleStartedAt },
+          );
+          sendTimerStateChanged();
+        } else {
+          const result = timerMonitor.check({ suppressClockDrift: true });
+          if (result === 'auto_stopped' || result === 'clock_changed') sendTimerStateChanged();
+        }
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : 'Idle time could not be resolved.';
+        void showAppMessageBox({
+          type: 'error',
+          title: 'Idle resolution failed',
+          message,
+        });
+      })
+      .finally(() => {
+        idleDialogOpen = false;
+        idleEpisode = null;
+      });
+    return true;
+  }
+
+  const onSystemSuspend = () => {
+    if (activeEntry()) suspendedAt = clock.now();
+  };
+  const onSystemResume = () => {
+    try {
+      const resumedAt = clock.now();
+      const active = activeEntry();
+      const preferences = settings.get();
+      if (
+        suspendedAt &&
+        active &&
+        preferences.idleDetectionEnabled &&
+        resumedAt.getTime() - suspendedAt.getTime() >= preferences.idleThresholdSeconds * 1_000
+      ) {
+        idleEpisode = { entryId: active.id, idleStartedAt: suspendedAt };
+      }
+      suspendedAt = null;
+      const result = timerMonitor.check({ suppressClockDrift: true });
+      if (result === 'auto_stopped' || result === 'clock_changed') sendTimerStateChanged();
+      checkIdle();
+    } catch (error) {
+      suspendedAt = null;
+      console.error('Failed to handle system resume', error);
+      void showAppMessageBox({
+        type: 'error',
+        title: 'Timer recovery failed',
+        message:
+          error instanceof Error ? error.message : 'The timer could not be checked after resume.',
+      });
+    }
+  };
+  powerMonitor.on('suspend', onSystemSuspend);
+  powerMonitor.on('resume', onSystemResume);
+
+  let updateTrayMenu = () => {};
+  const timerMonitorHandle = setInterval(() => {
+    const idleIsBeingHandled = checkIdle();
+    try {
+      const result = timerMonitor.check({ suppressClockDrift: idleIsBeingHandled });
+      if (result === 'auto_stopped' || result === 'clock_changed') sendTimerStateChanged();
+    } catch (error) {
+      console.error('Failed to monitor the active timer', error);
+    }
+    updateTrayMenu();
+  }, 5_000);
 
   ipcMain.handle(IPC.bootstrapGet, () => getBootstrapState.execute());
   ipcMain.handle(IPC.onboardingComplete, (_event, input: unknown) =>
@@ -323,6 +508,11 @@ async function start(): Promise<void> {
     if (result.canceled || !result.filePath) return false;
     await writeFile(result.filePath, csv, 'utf8');
     return true;
+  });
+  ipcMain.handle(IPC.desktopPreferencesUpdate, (_event, input: unknown) => {
+    const updated = updateDesktopPreferences.execute(input as UpdateDesktopPreferencesInput);
+    const shortcutError = registerGlobalShortcut(updated.globalShortcut, onGlobalShortcut);
+    return { settings: updated, shortcutError };
   });
   ipcMain.handle(IPC.clientCreate, (_event, input: unknown) => {
     createClient.execute(input as CreateClientInput);
@@ -416,17 +606,16 @@ async function start(): Promise<void> {
   });
   ipcMain.handle(IPC.windowHide, () => mainWindow?.hide());
 
-  mainWindow = await createWindow();
-  createTray();
-
-  const configuredShortcut = settings.get().globalShortcut;
-  if (configuredShortcut) {
-    const registered = globalShortcut.register(configuredShortcut, () => {
-      if (!mainWindow) return;
-      if (mainWindow.isVisible()) mainWindow.hide();
-      else showMainWindow();
+  mainWindow = await createWindow(() => settings.get().minimizeToTray);
+  updateTrayMenu = createTray(hasActiveTimer, stopActiveTimer);
+  const shortcutError = registerGlobalShortcut(settings.get().globalShortcut, onGlobalShortcut);
+  if (shortcutError) {
+    await dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      title: 'Global shortcut unavailable',
+      message: shortcutError,
+      detail: 'Open Settings to choose another shortcut or disable it.',
     });
-    if (!registered) console.warn(`Global shortcut could not be registered: ${configuredShortcut}`);
   }
 
   app.on('activate', showMainWindow);
@@ -435,6 +624,8 @@ async function start(): Promise<void> {
   });
   app.on('will-quit', () => {
     clearInterval(timerMonitorHandle);
+    powerMonitor.off('suspend', onSystemSuspend);
+    powerMonitor.off('resume', onSystemResume);
     globalShortcut.unregisterAll();
     db.close();
   });
