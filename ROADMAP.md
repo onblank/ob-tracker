@@ -110,6 +110,13 @@ entries or distorted totals.
       validated on `dev`.
 - [ ] **5.2 — Local backup and restore.** Verify versioned, consistent SQLite backups, reminders,
       retention and recovery after interrupted writes. Restore into an isolated profile and compare key records.
+      Implemented on `feature/local-backups-restore`: the Backups view creates SQLite online-backup
+      snapshots, checks integrity/schema, records local history, applies configurable reminder and
+      retention rules, and restores only after confirmation and a pre-restore safety backup. Restore
+      uses a staged file and startup recovery marker to finish or roll back an interrupted replacement.
+      Local integration coverage checks snapshot consistency, restored records, retained safety copy,
+      integrity rejection and preference/history persistence. Keep open until the stacked PRs are
+      integrated and validated on `dev`.
 - [ ] **5.3 — Portable interchange.** Exercise version/hash validation and transactional
       `.obtracker` import/export, including damaged files and conflicts. Confirm that local settings
       stay out of interchange and incompatible input leaves existing records intact.

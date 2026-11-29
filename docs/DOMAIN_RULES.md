@@ -123,6 +123,14 @@ the current entry at the idle boundary and starts a new entry when the user retu
 transaction; the original work selection and note carry forward, while billing/work snapshots are
 resolved again for the resumed entry. A stale idle prompt cannot stop a different active timer.
 
+## Local backups and restore
+
+- A `.sqlite` backup is a local recovery copy of the complete desktop database, including settings and local history. It is not the portable `.obtracker` interchange format.
+- Create backups with SQLite's online backup API so committed WAL data is included. Write to a temporary file, run `PRAGMA integrity_check`, verify required tables and schema version, then publish the completed file and history record.
+- Automatic retention applies only to older OB-Tracker backups recorded in the configured backup folder. Never delete arbitrary files; retain the latest pre-restore safety copy separately from regular retention.
+- Restoring requires explicit confirmation, rejects invalid or newer-schema files, and first creates a verified pre-restore copy. Stage and validate the replacement before closing the live database.
+- A restore marker and retained rollback copy allow startup recovery to finish a fully installed restore or recover the prior database after interruption.
+
 ## Rounding
 
 Raw duration is immutable factual time. Billing rounding is a derived/snapshotted billing duration with modes `none`, `nearest`, `up`, `down` and increments `1/5/6/10/15/30/60` minutes.

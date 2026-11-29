@@ -1,4 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -28,6 +30,7 @@ import {
   StopTimer,
   StopTimerAt,
   UpdateDesktopPreferences,
+  UpdateBackupPreferences,
   SwitchTimer,
 } from '@obt/application';
 import type { Clock, IdGenerator, TimeZoneProvider } from '@obt/contracts';
@@ -43,6 +46,13 @@ import {
   SqliteTimeEntryRepository,
   SqliteUnitOfWork,
   SqliteWorkerRepository,
+  SqliteBackupHistoryRepository,
+  createSqliteBackup,
+  cloneSqliteBackup,
+  inspectSqliteBackup,
+  installSqliteRestore,
+  recoverInterruptedSqliteRestore,
+  mergeLocalBackupHistory,
 } from './index';
 
 const roots: string[] = [];
@@ -1074,5 +1084,131 @@ describe('idle timer resolution', () => {
       note: 'Resumed after idle',
     });
     db.close();
+  });
+});
+
+describe('SQLite backups and restore', () => {
+  it('creates a consistent verified snapshot and restores it without losing a pre-restore copy', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'obt-backup-'));
+    roots.push(dir);
+    const livePath = join(dir, 'live.sqlite');
+    const baselinePath = join(dir, 'baseline.sqlite');
+    const rollbackPath = join(dir, 'pre-restore.sqlite');
+    const stagedPath = join(dir, 'restore-stage.sqlite');
+    const markerPath = join(dir, 'restore.json');
+    const db = openDatabase(livePath);
+    migrateDatabase(db, resolve(process.cwd(), 'packages/db-sqlite/migrations'));
+    seedHierarchy(db);
+    const baseline = await createSqliteBackup(db, baselinePath);
+    expect(baseline.schemaVersion).toBeGreaterThan(0);
+
+    db.prepare('UPDATE clients SET name = ? WHERE id = ?').run('Changed after backup', ids.client);
+    await createSqliteBackup(db, rollbackPath);
+    await cloneSqliteBackup(baselinePath, stagedPath);
+    const inspection = await inspectSqliteBackup(stagedPath);
+    expect(inspection.sizeBytes).toBeGreaterThan(0);
+    db.close();
+
+    await installSqliteRestore(livePath, stagedPath, rollbackPath, markerPath);
+    const restored = openDatabase(livePath);
+    expect(restored.prepare('SELECT name FROM clients WHERE id = ?').get(ids.client)).toEqual({
+      name: 'Client',
+    });
+    expect(restored.pragma('integrity_check')).toEqual([{ integrity_check: 'ok' }]);
+    restored.close();
+
+    const rollback = openDatabase(rollbackPath);
+    expect(rollback.prepare('SELECT name FROM clients WHERE id = ?').get(ids.client)).toEqual({
+      name: 'Changed after backup',
+    });
+    rollback.close();
+  });
+
+  it('rejects invalid files and persists backup metadata locally', async () => {
+    const db = makeDb();
+    seedHierarchy(db);
+    const directory = mkdtempSync(join(tmpdir(), 'obt-invalid-backup-'));
+    roots.push(directory);
+    const corruptPath = join(directory, 'broken.sqlite');
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(corruptPath, 'not a sqlite database');
+    await expect(inspectSqliteBackup(corruptPath)).rejects.toThrow();
+
+    const history = new SqliteBackupHistoryRepository(db);
+    const oldSnapshot = join(directory, 'old-snapshot.sqlite');
+    await createSqliteBackup(db, oldSnapshot);
+    const entry = {
+      id: '00000000-0000-4000-8000-000000000099',
+      createdAt: '2026-09-15T10:00:00.000Z',
+      path: join(directory, 'backup.sqlite'),
+      sizeBytes: 123,
+      integrityStatus: 'ok' as const,
+      schemaVersion: 1,
+      appVersion: '0.2.0',
+    };
+    history.add(entry);
+    expect(history.list()).toContainEqual(entry);
+    mergeLocalBackupHistory(db, oldSnapshot);
+    const mergedHistory = openDatabase(oldSnapshot);
+    expect(new SqliteBackupHistoryRepository(mergedHistory).list()).toContainEqual(entry);
+    mergedHistory.close();
+    history.delete(entry.id);
+    expect(history.list()).toEqual([]);
+
+    const settings = new SqliteSettingsRepository(db);
+    const updated = new UpdateBackupPreferences(settings).execute({
+      backupReminderDays: 14,
+      backupRetentionCount: 3,
+      backupDirectory: directory,
+    });
+    expect(updated).toMatchObject({
+      backupReminderDays: 14,
+      backupRetentionCount: 3,
+      backupDirectory: directory,
+    });
+    expect(() =>
+      new UpdateBackupPreferences(settings).execute({
+        backupReminderDays: 0,
+        backupRetentionCount: 3,
+        backupDirectory: directory,
+      }),
+    ).toThrow();
+    db.close();
+  });
+
+  it('rolls back a restore interrupted between moving the live file and installing the staged copy', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'obt-recovery-'));
+    roots.push(dir);
+    const livePath = join(dir, 'live.sqlite');
+    const stagePath = join(dir, 'stage.sqlite');
+    const rollbackPath = join(dir, 'rollback.sqlite');
+    const markerPath = join(dir, 'restore.json');
+    const live = openDatabase(livePath);
+    migrateDatabase(live, resolve(process.cwd(), 'packages/db-sqlite/migrations'));
+    seedHierarchy(live);
+    await createSqliteBackup(live, stagePath);
+    live.prepare('UPDATE clients SET name = ? WHERE id = ?').run('Current version', ids.client);
+    await createSqliteBackup(live, rollbackPath);
+    live.close();
+
+    const stagedBytes = await readFile(stagePath);
+    await writeFile(
+      markerPath,
+      JSON.stringify({ expectedSha256: createHash('sha256').update(stagedBytes).digest('hex') }),
+    );
+    await rename(livePath, `${livePath}.replaced`);
+    const outcome = await recoverInterruptedSqliteRestore(
+      livePath,
+      stagePath,
+      rollbackPath,
+      markerPath,
+    );
+    expect(outcome).toBe('rolled_back');
+
+    const recovered = openDatabase(livePath);
+    expect(recovered.prepare('SELECT name FROM clients WHERE id = ?').get(ids.client)).toEqual({
+      name: 'Current version',
+    });
+    recovered.close();
   });
 });

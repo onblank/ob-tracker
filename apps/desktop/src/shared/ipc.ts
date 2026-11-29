@@ -20,6 +20,7 @@ import type {
   BillingPreview,
   GetTimeReportInput,
   UpdateDesktopPreferencesInput,
+  UpdateBackupPreferencesInput,
 } from '@obt/application';
 import type { TimeReport } from '@obt/contracts';
 import type { AppSettings } from '@obt/settings';
@@ -56,8 +57,24 @@ export const IPC = {
   desktopPreferencesUpdate: 'desktop-preferences:update',
   timerStateChanged: 'timer:state-changed',
   navigationOpenTimer: 'navigation:open-timer',
+  backupList: 'backup:list',
+  backupCreate: 'backup:create',
+  backupChooseDirectory: 'backup:choose-directory',
+  backupResetDirectory: 'backup:reset-directory',
+  backupPreferencesUpdate: 'backup:preferences-update',
+  backupRestore: 'backup:restore',
   windowHide: 'window:hide',
 } as const;
+
+export interface BackupSummary {
+  readonly id: string;
+  readonly filename: string;
+  readonly createdAt: string;
+  readonly sizeBytes: number | null;
+  readonly integrityStatus: 'ok' | 'failed' | 'unknown';
+  readonly schemaVersion: number;
+  readonly appVersion: string;
+}
 
 export interface ObTrackerDesktopApi {
   getBootstrapState(): Promise<BootstrapState>;
@@ -94,5 +111,13 @@ export interface ObTrackerDesktopApi {
   }>;
   onTimerStateChanged(listener: () => void): () => void;
   onOpenTimer(listener: () => void): () => void;
+  getBackups(): Promise<{ backups: BackupSummary[]; reminderDue: boolean }>;
+  createBackup(): Promise<BackupSummary>;
+  chooseBackupDirectory(): Promise<AppSettings | null>;
+  resetBackupDirectory(): Promise<AppSettings>;
+  updateBackupPreferences(
+    input: Pick<UpdateBackupPreferencesInput, 'backupReminderDays' | 'backupRetentionCount'>,
+  ): Promise<AppSettings>;
+  restoreBackup(): Promise<boolean>;
   hideWindow(): Promise<void>;
 }

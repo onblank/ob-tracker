@@ -9,10 +9,10 @@ import {
   powerMonitor,
   Tray,
 } from 'electron';
-import type { MessageBoxOptions } from 'electron';
-import { writeFile } from 'node:fs/promises';
+import type { MessageBoxOptions, OpenDialogOptions, SaveDialogOptions } from 'electron';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import {
   CompleteOnboarding,
@@ -45,6 +45,7 @@ import {
   PreviewBilling,
   StopTimerAt,
   UpdateDesktopPreferences,
+  UpdateBackupPreferences,
 } from '@obt/application';
 import type {
   CompleteOnboardingInput,
@@ -63,6 +64,7 @@ import type {
   EditTimeEntryInput,
   GetTimeReportInput,
   UpdateDesktopPreferencesInput,
+  UpdateBackupPreferencesInput,
 } from '@obt/application';
 import type { Clock, IdGenerator, TimeZoneProvider } from '@obt/contracts';
 import {
@@ -77,6 +79,13 @@ import {
   SqliteTimeEntryRepository,
   SqliteUnitOfWork,
   SqliteWorkerRepository,
+  SqliteBackupHistoryRepository,
+  createSqliteBackup,
+  cloneSqliteBackup,
+  inspectSqliteBackup,
+  installSqliteRestore,
+  recoverInterruptedSqliteRestore,
+  mergeLocalBackupHistory,
 } from '@obt/db-sqlite';
 import { IPC } from '../shared/ipc';
 import { serializeReportCsv } from '@obt/import-export';
@@ -214,7 +223,26 @@ async function createWindow(shouldMinimizeToTray: () => boolean): Promise<Browse
 async function start(): Promise<void> {
   await app.whenReady();
 
-  const db = openDatabase(join(app.getPath('userData'), 'ob-tracker.sqlite'));
+  const userDataDirectory = app.getPath('userData');
+  const databasePath = join(userDataDirectory, 'ob-tracker.sqlite');
+  const restoreStagePath = join(userDataDirectory, '.ob-tracker-restore-stage.sqlite');
+  const restoreMarkerPath = join(userDataDirectory, '.ob-tracker-restore.json');
+  const restoreRollbackPath = join(userDataDirectory, '.ob-tracker-restore-rollback.sqlite');
+  const interruptedRestore = await recoverInterruptedSqliteRestore(
+    databasePath,
+    restoreStagePath,
+    restoreRollbackPath,
+    restoreMarkerPath,
+  );
+  if (interruptedRestore === 'none') {
+    await rm(restoreStagePath, { force: true });
+    await rm(restoreRollbackPath, { force: true });
+    await rm(`${restoreMarkerPath}.partial`, { force: true });
+  } else {
+    await rm(restoreRollbackPath, { force: true });
+  }
+  const db = openDatabase(databasePath);
+  let databaseOpen = true;
   migrateDatabase(db, getMigrationsDirectory());
 
   const workers = new SqliteWorkerRepository(db);
@@ -225,6 +253,7 @@ async function start(): Promise<void> {
   const billingTerms = new SqliteBillingTermRepository(db);
   const entries = new SqliteTimeEntryRepository(db);
   const settings = new SqliteSettingsRepository(db);
+  const backupHistory = new SqliteBackupHistoryRepository(db);
   const unitOfWork = new SqliteUnitOfWork(db);
   const clock = new SystemClock();
   const ids = new CryptoIdGenerator();
@@ -324,6 +353,122 @@ async function start(): Promise<void> {
   const editTimeEntry = new EditTimeEntry(workers, entries, settings, unitOfWork, clock, timeZone);
   const stopTimerAt = new StopTimerAt(workers, entries, unitOfWork, clock, timeZone);
   const updateDesktopPreferences = new UpdateDesktopPreferences(settings);
+  const updateBackupPreferences = new UpdateBackupPreferences(settings);
+
+  async function createBackup(kind: 'regular' | 'pre-restore' = 'regular') {
+    const preferences = settings.get();
+    const directory = resolve(preferences.backupDirectory ?? join(userDataDirectory, 'backups'));
+    await mkdir(directory, { recursive: true });
+    const prefix = kind === 'regular' ? 'ob-tracker' : 'pre-restore';
+    const stamp = new Date().toISOString().replaceAll(':', '-').replaceAll('.', '-');
+    const filename = `${prefix}-${stamp}-${randomUUID()}.sqlite`;
+    const filePath = join(directory, filename);
+    const inspection = await createSqliteBackup(db, filePath);
+    const record = {
+      id: randomUUID(),
+      createdAt: new Date().toISOString(),
+      path: filePath,
+      sizeBytes: inspection.sizeBytes,
+      integrityStatus: 'ok' as const,
+      schemaVersion: inspection.schemaVersion,
+      appVersion: app.getVersion(),
+    };
+    try {
+      backupHistory.add(record);
+    } catch (error) {
+      await rm(filePath, { force: true });
+      throw error;
+    }
+
+    if (kind === 'regular') {
+      const matching = backupHistory
+        .list()
+        .filter(
+          (entry) =>
+            resolve(dirname(entry.path)) === directory &&
+            basename(entry.path).startsWith('ob-tracker-'),
+        );
+      for (const entry of matching.slice(preferences.backupRetentionCount)) {
+        await rm(entry.path, { force: true });
+        backupHistory.delete(entry.id);
+      }
+    } else {
+      const previousSafetyCopies = backupHistory
+        .list()
+        .filter(
+          (entry) =>
+            resolve(dirname(entry.path)) === directory &&
+            basename(entry.path).startsWith('pre-restore-') &&
+            entry.id !== record.id,
+        );
+      for (const entry of previousSafetyCopies) {
+        await rm(entry.path, { force: true });
+        backupHistory.delete(entry.id);
+      }
+    }
+    return { ...record, filename };
+  }
+
+  async function backupReminderDue(): Promise<boolean> {
+    if (!workers.getLocal()) return false;
+    const preferences = settings.get();
+    if (
+      preferences.backupReminderSnoozedUntil &&
+      Date.parse(preferences.backupReminderSnoozedUntil) > Date.now()
+    )
+      return false;
+    for (const entry of backupHistory.list()) {
+      if (entry.integrityStatus !== 'ok') continue;
+      try {
+        await inspectSqliteBackup(entry.path);
+        return (
+          Date.now() - Date.parse(entry.createdAt) >= preferences.backupReminderDays * 86_400_000
+        );
+      } catch {
+        // A missing or damaged file does not satisfy the local backup reminder.
+      }
+    }
+    return true;
+  }
+
+  function snoozeBackupReminder(): void {
+    const until = new Date(Date.now() + 86_400_000).toISOString();
+    settings.update({ ...settings.get(), backupReminderSnoozedUntil: until });
+  }
+
+  async function promptBackupReminder(): Promise<void> {
+    if (!(await backupReminderDue())) return;
+    const result = await showAppMessageBox({
+      type: 'question',
+      title: 'Create a local backup',
+      message: 'It is time to protect your OB-Tracker data.',
+      detail: `Your backup reminder interval is ${settings.get().backupReminderDays} days. Backups remain on this device or in the folder you selected.`,
+      buttons: ['Create backup', 'Remind me tomorrow'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (result.response === 0) {
+      try {
+        const backup = await createBackup();
+        settings.update({ ...settings.get(), backupReminderSnoozedUntil: null });
+        await showAppMessageBox({
+          type: 'info',
+          title: 'Backup created',
+          message: backup.filename,
+          detail: `Integrity check passed. ${backup.sizeBytes.toLocaleString()} bytes saved.`,
+        });
+      } catch (error) {
+        await showAppMessageBox({
+          type: 'error',
+          title: 'Backup failed',
+          message: error instanceof Error ? error.message : 'OB-Tracker could not create a backup.',
+        });
+      }
+    } else {
+      snoozeBackupReminder();
+    }
+  }
 
   let idleEpisode: { readonly entryId: string; readonly idleStartedAt: Date } | null = null;
   let idleDialogOpen = false;
@@ -494,7 +639,7 @@ async function start(): Promise<void> {
       entries: report.entries,
       fixedContracts: report.fixedContracts,
     });
-    const options = {
+    const options: SaveDialogOptions = {
       title: 'Export report CSV',
       defaultPath: join(
         app.getPath('downloads'),
@@ -513,6 +658,130 @@ async function start(): Promise<void> {
     const updated = updateDesktopPreferences.execute(input as UpdateDesktopPreferencesInput);
     const shortcutError = registerGlobalShortcut(updated.globalShortcut, onGlobalShortcut);
     return { settings: updated, shortcutError };
+  });
+  ipcMain.handle(IPC.backupList, async () => ({
+    backups: backupHistory.list().map((entry) => ({
+      id: entry.id,
+      filename: basename(entry.path),
+      createdAt: entry.createdAt,
+      sizeBytes: entry.sizeBytes,
+      integrityStatus: entry.integrityStatus,
+      schemaVersion: entry.schemaVersion,
+      appVersion: entry.appVersion,
+    })),
+    reminderDue: await backupReminderDue(),
+  }));
+  ipcMain.handle(IPC.backupCreate, async () => {
+    const backup = await createBackup();
+    settings.update({ ...settings.get(), backupReminderSnoozedUntil: null });
+    return {
+      id: backup.id,
+      filename: backup.filename,
+      createdAt: backup.createdAt,
+      sizeBytes: backup.sizeBytes,
+      integrityStatus: backup.integrityStatus,
+      schemaVersion: backup.schemaVersion,
+      appVersion: backup.appVersion,
+    };
+  });
+  ipcMain.handle(IPC.backupChooseDirectory, async () => {
+    const current = settings.get().backupDirectory ?? join(userDataDirectory, 'backups');
+    const options: OpenDialogOptions = {
+      title: 'Choose local backup folder',
+      defaultPath: current,
+      properties: ['openDirectory', 'createDirectory'],
+    };
+    const result = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths[0]) return null;
+    const updated = updateBackupPreferences.execute({
+      backupReminderDays: settings.get().backupReminderDays,
+      backupRetentionCount: settings.get().backupRetentionCount,
+      backupDirectory: result.filePaths[0],
+    });
+    return updated;
+  });
+  ipcMain.handle(IPC.backupResetDirectory, () =>
+    updateBackupPreferences.execute({
+      backupReminderDays: settings.get().backupReminderDays,
+      backupRetentionCount: settings.get().backupRetentionCount,
+      backupDirectory: null,
+    }),
+  );
+  ipcMain.handle(IPC.backupPreferencesUpdate, (_event, input: unknown) => {
+    const preferences = input as Pick<
+      UpdateBackupPreferencesInput,
+      'backupReminderDays' | 'backupRetentionCount'
+    >;
+    return updateBackupPreferences.execute({
+      ...preferences,
+      backupDirectory: settings.get().backupDirectory,
+    });
+  });
+  ipcMain.handle(IPC.backupRestore, async () => {
+    const openOptions: OpenDialogOptions = {
+      title: 'Select an OB-Tracker SQLite backup',
+      defaultPath: settings.get().backupDirectory ?? join(userDataDirectory, 'backups'),
+      filters: [{ name: 'SQLite backup', extensions: ['sqlite', 'db'] }],
+      properties: ['openFile'],
+    };
+    const selection = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, openOptions)
+      : await dialog.showOpenDialog(openOptions);
+    const selectedPath = selection.filePaths[0];
+    if (selection.canceled || !selectedPath) return false;
+    if (resolve(selectedPath) === resolve(databasePath))
+      throw new Error('Choose a backup file, not the currently open database.');
+    const selected = await inspectSqliteBackup(selectedPath);
+    const currentSchema = db
+      .prepare('SELECT MAX(version) AS version FROM schema_migrations')
+      .get() as { version: number | null };
+    if (selected.schemaVersion > (currentSchema.version ?? 0))
+      throw new Error('This backup was created by a newer OB-Tracker database version.');
+    const confirmOptions = {
+      type: 'warning' as const,
+      title: 'Restore local data?',
+      message: 'Restoring replaces the current local records with the selected backup.',
+      detail:
+        'OB-Tracker will first save the current database as a pre-restore backup, then restart to complete the restore.',
+      buttons: ['Cancel', 'Restore and restart'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    };
+    const confirmation = mainWindow
+      ? await dialog.showMessageBox(mainWindow, confirmOptions)
+      : await dialog.showMessageBox(confirmOptions);
+    if (confirmation.response !== 1) return false;
+
+    await createBackup('pre-restore');
+    await createSqliteBackup(db, restoreRollbackPath);
+    await cloneSqliteBackup(selectedPath, restoreStagePath);
+    mergeLocalBackupHistory(db, restoreStagePath);
+    db.close();
+    databaseOpen = false;
+    try {
+      await installSqliteRestore(
+        databasePath,
+        restoreStagePath,
+        restoreRollbackPath,
+        restoreMarkerPath,
+      );
+    } catch (error) {
+      console.error('Database restore failed; the prior database was recovered.', error);
+      await showAppMessageBox({
+        type: 'error',
+        title: 'Restore could not be completed',
+        message: 'The previous database was recovered. OB-Tracker will restart now.',
+      });
+      app.relaunch();
+      app.exit(0);
+      return false;
+    }
+    app.relaunch();
+    app.exit(0);
+    return true;
   });
   ipcMain.handle(IPC.clientCreate, (_event, input: unknown) => {
     createClient.execute(input as CreateClientInput);
@@ -618,6 +887,18 @@ async function start(): Promise<void> {
     });
   }
 
+  if (interruptedRestore !== 'none') {
+    await showAppMessageBox({
+      type: 'info',
+      title: 'Database recovery completed',
+      message:
+        interruptedRestore === 'completed'
+          ? 'The requested backup restore was completed after restarting OB-Tracker.'
+          : 'An interrupted restore was rolled back. Your previous local database is available.',
+    });
+  }
+  await promptBackupReminder();
+
   app.on('activate', showMainWindow);
   app.on('before-quit', () => {
     isQuitting = true;
@@ -627,7 +908,10 @@ async function start(): Promise<void> {
     powerMonitor.off('suspend', onSystemSuspend);
     powerMonitor.off('resume', onSystemResume);
     globalShortcut.unregisterAll();
-    db.close();
+    if (databaseOpen) {
+      db.close();
+      databaseOpen = false;
+    }
   });
 }
 

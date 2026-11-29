@@ -60,6 +60,11 @@ persisted StopTimer use case; otherwise it opens Timer so the user can select wo
 the same StopTimer use case. Registration failure must be surfaced rather than overriding a
 conflict. The Settings screen owns idle threshold, shortcut and minimize-to-tray preferences.
 
+The Backups screen owns SQLite backup creation, local retention/reminders and restore requests.
+Only the main process may access database or backup paths. Create snapshots with SQLite's backup API,
+verify integrity before listing them as successful, and preserve a pre-restore copy before replacing
+the live database. Restores must validate the selected file and recover or roll back after interruption.
+
 Closing the main window hides to tray when configured. Explicit Quit exits the process; a persisted active timer remains logically active and is recovered/auto-stopped on next start.
 
 ## Branding assets

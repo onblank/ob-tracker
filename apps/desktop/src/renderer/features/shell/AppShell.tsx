@@ -4,6 +4,7 @@ import type { AppSettings } from '@obt/settings';
 import obTrackerLogo from '../../assets/brand/ob-tracker-logo.svg';
 import poweredByOnBlank from '../../assets/brand/powered-by-onblank.svg';
 import { ReportsView } from '../reports/ReportsView';
+import { BackupsView } from '../backups/BackupsView';
 import { SettingsView } from '../settings/SettingsView';
 import {
   ClientsView,
@@ -159,6 +160,8 @@ export function AppShell({ state }: { state: BootstrapState }) {
           onExport={(input) => window.obTracker.exportTimeReportCsv(input)}
         />
       );
+    if (active === 'Backups')
+      return <BackupsView settings={preferences} onSettings={setPreferences} />;
     if (active === 'Settings')
       return (
         <SettingsView

@@ -95,4 +95,22 @@ export class UpdateDesktopPreferences {
   }
 }
 
+const backupPreferencesSchema = z.object({
+  backupReminderDays: z.number().int().min(1).max(365),
+  backupRetentionCount: z.number().int().min(1).max(50),
+  backupDirectory: z.string().trim().min(1).max(2_048).nullable(),
+});
+export type UpdateBackupPreferencesInput = z.input<typeof backupPreferencesSchema>;
+
+export class UpdateBackupPreferences {
+  public constructor(private readonly settings: SettingsRepository) {}
+
+  public execute(rawInput: UpdateBackupPreferencesInput): AppSettings {
+    const input = backupPreferencesSchema.parse(rawInput);
+    const next = settingsSchema.parse({ ...this.settings.get(), ...input });
+    this.settings.update(next);
+    return next;
+  }
+}
+
 export * from './tracking';

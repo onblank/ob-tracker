@@ -200,7 +200,7 @@ Singleton row (`id = 1`) containing language, defaults, auto-stop, idle, roundin
 
 ### `backup_history`
 
-Records local `.sqlite` backup metadata. Not exported.
+Records local `.sqlite` backup metadata, including path, integrity status, schema version, application version, size and creation time. Failed snapshots are never reported as verified. Not exported.
 
 ### `import_history`
 

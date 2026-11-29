@@ -42,6 +42,12 @@ const api: ObTrackerDesktopApi = {
     ipcRenderer.on(IPC.navigationOpenTimer, handler);
     return () => ipcRenderer.removeListener(IPC.navigationOpenTimer, handler);
   },
+  getBackups: () => ipcRenderer.invoke(IPC.backupList),
+  createBackup: () => ipcRenderer.invoke(IPC.backupCreate),
+  chooseBackupDirectory: () => ipcRenderer.invoke(IPC.backupChooseDirectory),
+  resetBackupDirectory: () => ipcRenderer.invoke(IPC.backupResetDirectory),
+  updateBackupPreferences: (input) => ipcRenderer.invoke(IPC.backupPreferencesUpdate, input),
+  restoreBackup: () => ipcRenderer.invoke(IPC.backupRestore),
   hideWindow: () => ipcRenderer.invoke(IPC.windowHide),
 };
 

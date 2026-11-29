@@ -548,6 +548,71 @@ select:focus {
   line-height: 1.5;
   margin: -10px 0 0;
 }
+.backup-workspace {
+  display: grid;
+  gap: 18px;
+}
+.backup-intro {
+  min-height: auto;
+}
+.backup-actions,
+.backup-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.backup-actions {
+  margin-top: 20px;
+}
+.backup-workspace .secondary-button {
+  width: auto;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+.backup-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.85fr);
+  align-items: start;
+  gap: 18px;
+}
+.backup-history,
+.backup-preferences {
+  min-width: 0;
+}
+.backup-list {
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  padding: 0;
+  margin: 0;
+}
+.backup-list li {
+  display: grid;
+  gap: 5px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.backup-list li > div {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+}
+.backup-list li span,
+.backup-list li small,
+.backup-preferences > p {
+  color: #687386;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.backup-folder-row input {
+  min-width: 0;
+  flex: 1;
+}
+.backup-preferences {
+  position: static;
+}
 .workspace-error {
   margin: -18px 0 18px;
 }
@@ -903,6 +968,9 @@ select:focus {
   }
   .side-form {
     position: static;
+  }
+  .backup-columns {
+    grid-template-columns: 1fr;
   }
   .report-controls {
     grid-template-columns: repeat(2, minmax(140px, 1fr));
