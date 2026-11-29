@@ -75,6 +75,9 @@ export function AppShell({ state }: { state: BootstrapState }) {
           onUpdate={(input) => mutate(() => window.obTracker.updateClient(input))}
           onArchive={(id) => mutate(() => window.obTracker.archiveClient({ id }))}
           onRestore={(id) => mutate(() => window.obTracker.restoreClient({ id }))}
+          onToggleFavorite={(id) =>
+            mutate(() => window.obTracker.toggleFavorite({ kind: 'client', entityId: id }))
+          }
         />
       );
     if (active === 'Projects')
@@ -89,6 +92,9 @@ export function AppShell({ state }: { state: BootstrapState }) {
           onSetStatus={(input) => mutate(() => window.obTracker.setProjectStatus(input))}
           onArchive={(id) => mutate(() => window.obTracker.archiveProject({ id }))}
           onRestore={(id) => mutate(() => window.obTracker.restoreProject({ id }))}
+          onToggleFavorite={(id) =>
+            mutate(() => window.obTracker.toggleFavorite({ kind: 'project', entityId: id }))
+          }
         />
       );
     if (active === 'Tasks')
@@ -103,6 +109,9 @@ export function AppShell({ state }: { state: BootstrapState }) {
           onSetStatus={(input) => mutate(() => window.obTracker.setTaskStatus(input))}
           onArchive={(id) => mutate(() => window.obTracker.archiveTask({ id }))}
           onRestore={(id) => mutate(() => window.obTracker.restoreTask({ id }))}
+          onToggleFavorite={(id) =>
+            mutate(() => window.obTracker.toggleFavorite({ kind: 'task', entityId: id }))
+          }
         />
       );
     if (active === 'Timer')

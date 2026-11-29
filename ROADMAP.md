@@ -67,7 +67,8 @@ entries or distorted totals.
       integrated and verified on `dev`.
 - [ ] **3.2 — Work planning and discovery.** Add estimates, budgets, favorites, recents and
       hierarchy search/filters. Verify selections and reported actuals when items are completed or
-      archived.
+      archived. Implementation and `pnpm check` pass on `feature/work-planning-discovery`, stacked
+      on pending 3.1; keep this item open until both PRs are integrated and verified on `dev`.
 
 **Exit:** a worker can organize active work, resume the right task and find archived history.
 

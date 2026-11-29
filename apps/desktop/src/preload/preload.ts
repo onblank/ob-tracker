@@ -20,6 +20,7 @@ const api: ObTrackerDesktopApi = {
   setTaskStatus: (input) => ipcRenderer.invoke(IPC.taskStatus, input),
   archiveTask: (input) => ipcRenderer.invoke(IPC.taskArchive, input),
   restoreTask: (input) => ipcRenderer.invoke(IPC.taskRestore, input),
+  toggleFavorite: (input) => ipcRenderer.invoke(IPC.favoriteToggle, input),
   startTimer: (input) => ipcRenderer.invoke(IPC.timerStart, input),
   switchTimer: (input) => ipcRenderer.invoke(IPC.timerSwitch, input),
   stopTimer: () => ipcRenderer.invoke(IPC.timerStop),

@@ -27,6 +27,7 @@ import {
   UpdateClient,
   UpdateProject,
   UpdateTask,
+  ToggleFavorite,
 } from '@obt/application';
 import type {
   CompleteOnboardingInput,
@@ -34,6 +35,8 @@ import type {
   CreateProjectInput,
   CreateTaskInput,
   EditEntityInput,
+  PlanningEditInput,
+  ToggleFavoriteInput,
   EntityArchiveInput,
   SetEntityStatusInput,
   StartTimerInput,
@@ -47,6 +50,7 @@ import {
   SqliteBillingTermRepository,
   SqliteClientRepository,
   SqliteProjectRepository,
+  SqliteFavoriteRepository,
   SqliteTaskRepository,
   SqliteSettingsRepository,
   SqliteTimeEntryRepository,
@@ -162,6 +166,7 @@ async function start(): Promise<void> {
   const clients = new SqliteClientRepository(db);
   const projects = new SqliteProjectRepository(db);
   const tasks = new SqliteTaskRepository(db);
+  const favorites = new SqliteFavoriteRepository(db);
   const billingTerms = new SqliteBillingTermRepository(db);
   const entries = new SqliteTimeEntryRepository(db);
   const settings = new SqliteSettingsRepository(db);
@@ -171,7 +176,15 @@ async function start(): Promise<void> {
   const timeZone = new SystemTimeZoneProvider();
   const getBootstrapState = new GetBootstrapState(workers, settings);
   const completeOnboarding = new CompleteOnboarding(workers, settings, unitOfWork, clock, ids);
-  const getTrackerState = new GetTrackerState(workers, clients, projects, tasks, entries, clock);
+  const getTrackerState = new GetTrackerState(
+    workers,
+    clients,
+    projects,
+    tasks,
+    favorites,
+    entries,
+    clock,
+  );
   const getDailyHistory = new GetDailyHistory(workers, entries, timeZone);
   const createClient = new CreateClient(clients, billingTerms, settings, unitOfWork, clock, ids);
   const createProject = new CreateProject(clients, projects, clock, ids);
@@ -179,6 +192,15 @@ async function start(): Promise<void> {
   const updateClient = new UpdateClient(clients, clock);
   const updateProject = new UpdateProject(projects, clock);
   const updateTask = new UpdateTask(tasks, clock);
+  const toggleFavorite = new ToggleFavorite(
+    workers,
+    clients,
+    projects,
+    tasks,
+    favorites,
+    clock,
+    ids,
+  );
   const setClientArchived = new SetClientArchived(workers, clients, entries, clock);
   const restoreClient = new RestoreClient(clients, clock);
   const setProjectArchived = new SetProjectArchived(workers, projects, entries, clock);
@@ -266,7 +288,7 @@ async function start(): Promise<void> {
     return getTrackerState.execute();
   });
   ipcMain.handle(IPC.projectUpdate, (_event, input: unknown) => {
-    updateProject.execute(input as EditEntityInput);
+    updateProject.execute(input as PlanningEditInput);
     return getTrackerState.execute();
   });
   ipcMain.handle(IPC.projectStatus, (_event, input: unknown) => {
@@ -282,7 +304,7 @@ async function start(): Promise<void> {
     return getTrackerState.execute();
   });
   ipcMain.handle(IPC.taskUpdate, (_event, input: unknown) => {
-    updateTask.execute(input as EditEntityInput);
+    updateTask.execute(input as PlanningEditInput);
     return getTrackerState.execute();
   });
   ipcMain.handle(IPC.taskStatus, (_event, input: unknown) => {
@@ -295,6 +317,10 @@ async function start(): Promise<void> {
   });
   ipcMain.handle(IPC.taskRestore, (_event, input: unknown) => {
     restoreTask.execute(input as EntityArchiveInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.favoriteToggle, (_event, input: unknown) => {
+    toggleFavorite.execute(input as ToggleFavoriteInput);
     return getTrackerState.execute();
   });
   ipcMain.handle(IPC.timerStart, (_event, input: unknown) => {

@@ -14,6 +14,8 @@ import type {
   CloseTimeEntryInput,
   Client,
   ClientRepository,
+  Favorite,
+  FavoriteRepository,
   Clock,
   IdGenerator,
   Project,
@@ -25,6 +27,7 @@ import type {
   TimeZoneProvider,
   Task,
   TaskRepository,
+  WorkActual,
   UnitOfWork,
   WorkerRepository,
 } from '@obt/contracts';
@@ -49,6 +52,20 @@ const entityEditSchema = z.object({
   name: z.string().trim().min(1).max(180),
   description: z.string().trim().max(2_000).default(''),
 });
+const planningEditSchema = entityEditSchema
+  .extend({
+    estimatedSeconds: z.number().int().positive().nullable().default(null),
+    budgetAmountMinor: z.number().int().nonnegative().nullable().default(null),
+    budgetCurrencyCode: z
+      .string()
+      .regex(/^[A-Z]{3}$/)
+      .nullable()
+      .default(null),
+  })
+  .refine((input) => (input.budgetAmountMinor === null) === (input.budgetCurrencyCode === null), {
+    message: 'Budget amount and currency must be set or cleared together.',
+    path: ['budgetCurrencyCode'],
+  });
 const entityStatusSchema = z.object({
   id: z.string().uuid(),
   status: z.enum(['not_started', 'in_progress', 'completed']),
@@ -90,6 +107,7 @@ export type CreateClientInput = z.input<typeof createClientSchema>;
 export type CreateProjectInput = z.input<typeof createProjectSchema>;
 export type CreateTaskInput = z.input<typeof createTaskSchema>;
 export type EditEntityInput = z.input<typeof entityEditSchema>;
+export type PlanningEditInput = z.input<typeof planningEditSchema>;
 export type SetEntityStatusInput = z.input<typeof entityStatusSchema>;
 export type EntityArchiveInput = z.input<typeof entityArchiveSchema>;
 export type StartTimerInput = z.input<typeof startTimerSchema>;
@@ -108,6 +126,9 @@ export interface TrackerState {
   readonly clients: Client[];
   readonly projects: Project[];
   readonly tasks: Task[];
+  readonly favorites: Favorite[];
+  readonly recentEntries: TimeEntryListItem[];
+  readonly workActuals: WorkActual[];
   readonly activeEntry: TimeEntryListItem | null;
   readonly todayEntries: TimeEntryListItem[];
   readonly todayTotals: TodayTotals;
@@ -178,6 +199,7 @@ export class GetTrackerState {
     private readonly clients: ClientRepository,
     private readonly projects: ProjectRepository,
     private readonly tasks: TaskRepository,
+    private readonly favorites: FavoriteRepository,
     private readonly entries: TimeEntryRepository,
     private readonly clock: Clock,
   ) {}
@@ -190,6 +212,9 @@ export class GetTrackerState {
       clients: this.clients.listAll(),
       projects: this.projects.listAll(),
       tasks: this.tasks.listAll(),
+      favorites: this.favorites.listForWorker(worker.id),
+      recentEntries: this.entries.listRecent(worker.id, 30),
+      workActuals: this.entries.listWorkActuals(worker.id),
       activeEntry: this.entries.getActive(worker.id),
       todayEntries,
       todayTotals: calculateTodayTotals(todayEntries),
@@ -311,6 +336,9 @@ export class CreateProject {
       status: 'not_started',
       colorHex: null,
       workTypeOverride: null,
+      estimatedSeconds: null,
+      budgetAmountMinor: null,
+      budgetCurrencyCode: null,
       createdAt: now,
       updatedAt: now,
       completedAt: null,
@@ -386,14 +414,17 @@ export class UpdateProject {
     private readonly clock: Clock,
   ) {}
 
-  public execute(rawInput: EditEntityInput): void {
-    const input = entityEditSchema.parse(rawInput);
+  public execute(rawInput: PlanningEditInput): void {
+    const input = planningEditSchema.parse(rawInput);
     const project = this.projects.getById(input.id);
     if (!project) throw new Error('Choose a project to edit.');
     this.projects.update({
       ...project,
       name: input.name,
       description: input.description,
+      estimatedSeconds: input.estimatedSeconds,
+      budgetAmountMinor: input.budgetAmountMinor,
+      budgetCurrencyCode: input.budgetCurrencyCode,
       updatedAt: this.clock.now().toISOString(),
     });
   }
@@ -405,14 +436,17 @@ export class UpdateTask {
     private readonly clock: Clock,
   ) {}
 
-  public execute(rawInput: EditEntityInput): void {
-    const input = entityEditSchema.parse(rawInput);
+  public execute(rawInput: PlanningEditInput): void {
+    const input = planningEditSchema.parse(rawInput);
     const task = this.tasks.getById(input.id);
     if (!task) throw new Error('Choose a task to edit.');
     this.tasks.update({
       ...task,
       name: input.name,
       description: input.description,
+      estimatedSeconds: input.estimatedSeconds,
+      budgetAmountMinor: input.budgetAmountMinor,
+      budgetCurrencyCode: input.budgetCurrencyCode,
       updatedAt: this.clock.now().toISOString(),
     });
   }
@@ -591,6 +625,50 @@ export class RestoreTask {
     if (!project || project.archivedAt !== null || !client || client.archivedAt !== null)
       throw new Error('Restore the task project and client first.');
     this.tasks.setArchivedAt(task.id, null, this.clock.now().toISOString());
+  }
+}
+
+const toggleFavoriteSchema = z.object({
+  kind: z.enum(['client', 'project', 'task']),
+  entityId: z.string().uuid(),
+});
+export type ToggleFavoriteInput = z.input<typeof toggleFavoriteSchema>;
+
+export class ToggleFavorite {
+  public constructor(
+    private readonly workers: WorkerRepository,
+    private readonly clients: ClientRepository,
+    private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
+    private readonly favorites: FavoriteRepository,
+    private readonly clock: Clock,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  public execute(rawInput: ToggleFavoriteInput): void {
+    const input = toggleFavoriteSchema.parse(rawInput);
+    const worker = this.workers.getLocal();
+    if (!worker) throw new Error('Complete onboarding before managing favorites.');
+    const exists =
+      input.kind === 'client'
+        ? this.clients.getById(input.entityId)
+        : input.kind === 'project'
+          ? this.projects.getById(input.entityId)
+          : this.tasks.getById(input.entityId);
+    if (!exists) throw new Error('Choose an existing item to favorite.');
+    const current = this.favorites
+      .listForWorker(worker.id)
+      .find((favorite) => favorite.kind === input.kind && favorite.entityId === input.entityId);
+    if (current) {
+      this.favorites.delete(worker.id, input.kind, input.entityId);
+      return;
+    }
+    this.favorites.create(worker.id, {
+      id: this.ids.generate(),
+      kind: input.kind,
+      entityId: input.entityId,
+      createdAt: this.clock.now().toISOString(),
+    });
   }
 }
 

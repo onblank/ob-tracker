@@ -11,9 +11,12 @@ import type {
   CloseTimeEntryInput,
   Project,
   ProjectRepository,
+  FavoriteRepository,
   SettingsRepository,
   Task,
   TaskRepository,
+  Favorite,
+  WorkActual,
   TimeEntry,
   TimeEntryListItem,
   TimeEntryRepository,
@@ -214,6 +217,9 @@ type ProjectRow = {
   status: Project['status'];
   color_hex: string | null;
   work_type_override: Project['workTypeOverride'];
+  estimated_seconds: number | null;
+  budget_amount_minor: number | null;
+  budget_currency_code: string | null;
   created_at: string;
   updated_at: string;
   completed_at: string | null;
@@ -229,6 +235,9 @@ function mapProject(row: ProjectRow): Project {
     status: row.status,
     colorHex: row.color_hex,
     workTypeOverride: row.work_type_override,
+    estimatedSeconds: row.estimated_seconds,
+    budgetAmountMinor: row.budget_amount_minor,
+    budgetCurrencyCode: row.budget_currency_code,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     completedAt: row.completed_at,
@@ -243,7 +252,7 @@ export class SqliteProjectRepository implements ProjectRepository {
     const rows = this.db
       .prepare(
         `SELECT id, client_id, name, description, status, color_hex, work_type_override,
-           created_at, updated_at, completed_at, archived_at
+           estimated_seconds, budget_amount_minor, budget_currency_code, created_at, updated_at, completed_at, archived_at
          FROM projects ORDER BY archived_at IS NOT NULL, name COLLATE NOCASE, created_at`,
       )
       .all() as ProjectRow[];
@@ -255,7 +264,7 @@ export class SqliteProjectRepository implements ProjectRepository {
       .prepare(
         `
       SELECT id, client_id, name, description, status, color_hex, work_type_override,
-             created_at, updated_at, completed_at, archived_at
+             estimated_seconds, budget_amount_minor, budget_currency_code, created_at, updated_at, completed_at, archived_at
       FROM projects
       WHERE archived_at IS NULL
       ORDER BY name COLLATE NOCASE, created_at
@@ -270,7 +279,7 @@ export class SqliteProjectRepository implements ProjectRepository {
       .prepare(
         `
       SELECT id, client_id, name, description, status, color_hex, work_type_override,
-             created_at, updated_at, completed_at, archived_at
+             estimated_seconds, budget_amount_minor, budget_currency_code, created_at, updated_at, completed_at, archived_at
       FROM projects WHERE id = ?
     `,
       )
@@ -284,9 +293,11 @@ export class SqliteProjectRepository implements ProjectRepository {
         `
       INSERT INTO projects(
         id, client_id, name, description, status, color_hex, work_type_override,
+        estimated_seconds, budget_amount_minor, budget_currency_code,
         created_at, updated_at, completed_at, archived_at
       ) VALUES (
         @id, @clientId, @name, @description, @status, @colorHex, @workTypeOverride,
+        @estimatedSeconds, @budgetAmountMinor, @budgetCurrencyCode,
         @createdAt, @updatedAt, @completedAt, @archivedAt
       )
     `,
@@ -298,7 +309,9 @@ export class SqliteProjectRepository implements ProjectRepository {
     const result = this.db
       .prepare(
         `UPDATE projects SET name=@name, description=@description, color_hex=@colorHex,
-           work_type_override=@workTypeOverride, updated_at=@updatedAt WHERE id=@id`,
+           work_type_override=@workTypeOverride, estimated_seconds=@estimatedSeconds,
+           budget_amount_minor=@budgetAmountMinor, budget_currency_code=@budgetCurrencyCode,
+           updated_at=@updatedAt WHERE id=@id`,
       )
       .run(project);
     if (result.changes !== 1) throw new Error('Project could not be updated.');
@@ -422,7 +435,9 @@ export class SqliteTaskRepository implements TaskRepository {
     const result = this.db
       .prepare(
         `UPDATE tasks SET name=@name, description=@description, color_hex=@colorHex,
-          work_type_override=@workTypeOverride, updated_at=@updatedAt WHERE id=@id`,
+          work_type_override=@workTypeOverride, estimated_seconds=@estimatedSeconds,
+          budget_amount_minor=@budgetAmountMinor, budget_currency_code=@budgetCurrencyCode,
+          updated_at=@updatedAt WHERE id=@id`,
       )
       .run(task);
     if (result.changes !== 1) throw new Error('Task could not be updated.');
@@ -733,6 +748,26 @@ export class SqliteTimeEntryRepository implements TimeEntryRepository {
     return rows.map(mapTimeEntry);
   }
 
+  public listRecent(workerId: string, limit: number): TimeEntryListItem[] {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const rows = this.db
+      .prepare(`${TIME_ENTRY_SELECT} WHERE e.worker_id = ? ORDER BY e.started_at DESC LIMIT ?`)
+      .all(workerId, safeLimit) as TimeEntryRow[];
+    return rows.map(mapTimeEntry);
+  }
+
+  public listWorkActuals(workerId: string): WorkActual[] {
+    return this.db
+      .prepare(
+        `SELECT project_id AS projectId, task_id AS taskId,
+           SUM(COALESCE(raw_duration_seconds, 0)) AS trackedSeconds
+         FROM time_entries
+         WHERE worker_id = ? AND ended_at IS NOT NULL
+         GROUP BY project_id, task_id`,
+      )
+      .all(workerId) as WorkActual[];
+  }
+
   public listStartedBetween(
     workerId: string,
     startInclusive: string,
@@ -748,6 +783,70 @@ export class SqliteTimeEntryRepository implements TimeEntryRepository {
       )
       .all(workerId, startInclusive, endExclusive) as TimeEntryRow[];
     return rows.map(mapTimeEntry);
+  }
+}
+
+type FavoriteRow = {
+  id: string;
+  client_id: string | null;
+  project_id: string | null;
+  task_id: string | null;
+  created_at: string;
+};
+
+export class SqliteFavoriteRepository implements FavoriteRepository {
+  public constructor(private readonly db: SqliteDatabase) {}
+
+  public listForWorker(workerId: string): Favorite[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, client_id, project_id, task_id, created_at FROM favorites
+         WHERE worker_id = ? ORDER BY created_at DESC`,
+      )
+      .all(workerId) as FavoriteRow[];
+    return rows.flatMap((row): Favorite[] => {
+      if (row.client_id)
+        return [
+          {
+            id: row.id,
+            kind: 'client' as const,
+            entityId: row.client_id,
+            createdAt: row.created_at,
+          },
+        ];
+      if (row.project_id)
+        return [
+          {
+            id: row.id,
+            kind: 'project' as const,
+            entityId: row.project_id,
+            createdAt: row.created_at,
+          },
+        ];
+      if (row.task_id)
+        return [
+          { id: row.id, kind: 'task' as const, entityId: row.task_id, createdAt: row.created_at },
+        ];
+      return [];
+    });
+  }
+
+  public create(workerId: string, favorite: Favorite): void {
+    const targetColumn = { client: 'client_id', project: 'project_id', task: 'task_id' }[
+      favorite.kind
+    ];
+    this.db
+      .prepare(
+        `INSERT INTO favorites(id, worker_id, ${targetColumn}, created_at) VALUES (?, ?, ?, ?)`,
+      )
+      .run(favorite.id, workerId, favorite.entityId, favorite.createdAt);
+  }
+
+  public delete(workerId: string, kind: Favorite['kind'], entityId: string): void {
+    const targetColumn = { client: 'client_id', project: 'project_id', task: 'task_id' }[kind];
+    this.db
+      .prepare(`DELETE FROM favorites WHERE worker_id = ? AND ${targetColumn} = ?`)
+      .run(workerId, entityId);
   }
 }
 

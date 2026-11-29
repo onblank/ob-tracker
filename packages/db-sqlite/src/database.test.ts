@@ -18,6 +18,7 @@ import {
   RestoreProject,
   SetTaskArchived,
   RestoreTask,
+  ToggleFavorite,
   GetTrackerState,
   GetDailyHistory,
   EditTimeEntry,
@@ -33,6 +34,7 @@ import {
   SqliteBillingTermRepository,
   SqliteClientRepository,
   SqliteProjectRepository,
+  SqliteFavoriteRepository,
   SqliteTaskRepository,
   SqliteSettingsRepository,
   SqliteTimeEntryRepository,
@@ -225,6 +227,7 @@ describe('Client, Project and Task lifecycle', () => {
     const clients = new SqliteClientRepository(db);
     const projects = new SqliteProjectRepository(db);
     const tasks = new SqliteTaskRepository(db);
+    const favorites = new SqliteFavoriteRepository(db);
     const billingTerms = new SqliteBillingTermRepository(db);
     const entries = new SqliteTimeEntryRepository(db);
     const settings = new SqliteSettingsRepository(db);
@@ -259,11 +262,49 @@ describe('Client, Project and Task lifecycle', () => {
     const stopTimer = new StopTimer(workers, entries, unitOfWork, clock, fixedTimeZone);
 
     updateClient.execute({ id: ids.client, name: 'Renamed client', description: 'Updated' });
-    updateProject.execute({ id: ids.project, name: 'Renamed project', description: 'Updated' });
-    updateTask.execute({ id: ids.task, name: 'Renamed task', description: 'Updated' });
+    updateProject.execute({
+      id: ids.project,
+      name: 'Renamed project',
+      description: 'Updated',
+      estimatedSeconds: 7200,
+      budgetAmountMinor: 12345,
+      budgetCurrencyCode: 'EUR',
+    });
+    updateTask.execute({
+      id: ids.task,
+      name: 'Renamed task',
+      description: 'Updated',
+      estimatedSeconds: 3600,
+      budgetAmountMinor: 5000,
+      budgetCurrencyCode: 'EUR',
+    });
     expect(clients.getById(ids.client)?.name).toBe('Renamed client');
     expect(projects.getById(ids.project)?.name).toBe('Renamed project');
     expect(tasks.getById(ids.task)?.name).toBe('Renamed task');
+    expect(projects.getById(ids.project)).toMatchObject({
+      estimatedSeconds: 7200,
+      budgetAmountMinor: 12345,
+      budgetCurrencyCode: 'EUR',
+    });
+    expect(tasks.getById(ids.task)).toMatchObject({
+      estimatedSeconds: 3600,
+      budgetAmountMinor: 5000,
+      budgetCurrencyCode: 'EUR',
+    });
+    const toggleFavorite = new ToggleFavorite(
+      workers,
+      clients,
+      projects,
+      tasks,
+      favorites,
+      clock,
+      generatedIds,
+    );
+    toggleFavorite.execute({ kind: 'project', entityId: ids.project });
+    toggleFavorite.execute({ kind: 'task', entityId: ids.task });
+    expect(favorites.listForWorker(ids.worker)).toHaveLength(2);
+    toggleFavorite.execute({ kind: 'project', entityId: ids.project });
+    expect(favorites.listForWorker(ids.worker)).toHaveLength(1);
 
     startTimer.execute({ projectId: ids.project, taskId: ids.task });
     expect(() => archiveClient.execute({ id: ids.client })).toThrow(/active timer/);
@@ -289,6 +330,23 @@ describe('Client, Project and Task lifecycle', () => {
     clock.set('2026-09-15T11:00:00.000Z');
     stopTimer.execute();
 
+    setTaskStatus.execute({ id: ids.task, status: 'completed' });
+    setProjectStatus.execute({ id: ids.project, status: 'completed' });
+    const completedActuals = new GetTrackerState(
+      workers,
+      clients,
+      projects,
+      tasks,
+      favorites,
+      entries,
+      clock,
+    ).execute().workActuals;
+    expect(completedActuals).toContainEqual({
+      projectId: ids.project,
+      taskId: ids.task,
+      trackedSeconds: 3600,
+    });
+
     archiveTask.execute({ id: ids.task });
     archiveProject.execute({ id: ids.project });
     archiveClient.execute({ id: ids.client });
@@ -298,6 +356,16 @@ describe('Client, Project and Task lifecycle', () => {
     restoreProject.execute({ id: ids.project });
     restoreTask.execute({ id: ids.task });
     expect(tasks.getById(ids.task)?.archivedAt).toBeNull();
+    const archivedActuals = new GetTrackerState(
+      workers,
+      clients,
+      projects,
+      tasks,
+      favorites,
+      entries,
+      clock,
+    ).execute().workActuals;
+    expect(archivedActuals).toEqual(completedActuals);
     db.close();
   });
 });
@@ -347,6 +415,7 @@ describe('first tracked session', () => {
     const clients = new SqliteClientRepository(db);
     const projects = new SqliteProjectRepository(db);
     const tasks = new SqliteTaskRepository(db);
+    const favorites = new SqliteFavoriteRepository(db);
     const billingTerms = new SqliteBillingTermRepository(db);
     const entries = new SqliteTimeEntryRepository(db);
     const settings = new SqliteSettingsRepository(db);
@@ -391,6 +460,7 @@ describe('first tracked session', () => {
       clients,
       projects,
       tasks,
+      favorites,
       entries,
       clock,
     ).execute();
@@ -406,12 +476,22 @@ describe('first tracked session', () => {
       clients,
       projects,
       tasks,
+      favorites,
       entries,
       clock,
     ).execute();
     expect(completedState.activeEntry).toBeNull();
     expect(completedState.todayEntries).toHaveLength(1);
     expect(completedState.todayEntries[0]?.rawDurationSeconds).toBe(3600);
+    expect(completedState.recentEntries[0]).toMatchObject({
+      projectName: 'Launch',
+      taskName: 'Design kickoff',
+    });
+    expect(completedState.workActuals).toContainEqual({
+      projectId: project.id,
+      taskId: task.id,
+      trackedSeconds: 3600,
+    });
     clients.setArchivedAt(client.id, '2026-09-15T11:00:00.000Z', '2026-09-15T11:00:00.000Z');
     projects.setArchivedAt(project.id, '2026-09-15T11:00:00.000Z', '2026-09-15T11:00:00.000Z');
     tasks.setArchivedAt(task.id, '2026-09-15T11:00:00.000Z', '2026-09-15T11:00:00.000Z');
@@ -420,6 +500,7 @@ describe('first tracked session', () => {
       clients,
       projects,
       tasks,
+      favorites,
       entries,
       clock,
     ).execute();

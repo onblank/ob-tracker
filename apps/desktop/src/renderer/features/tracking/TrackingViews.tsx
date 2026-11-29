@@ -11,6 +11,41 @@ export function formatDuration(totalSeconds: number): string {
   return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
 }
 
+function currencyDigits(currencyCode: string): number {
+  try {
+    return (
+      new Intl.NumberFormat('en', {
+        style: 'currency',
+        currency: currencyCode,
+      }).resolvedOptions().maximumFractionDigits ?? 2
+    );
+  } catch {
+    return 2;
+  }
+}
+
+function budgetInput(amountMinor: number | null, currencyCode: string | null): string {
+  if (amountMinor === null || currencyCode === null) return '';
+  return (amountMinor / 10 ** currencyDigits(currencyCode)).toFixed(currencyDigits(currencyCode));
+}
+
+function parseBudgetInput(amount: string, currencyCode: string): number | null {
+  if (!amount.trim()) return null;
+  const parsed = Number(amount);
+  if (!Number.isFinite(parsed) || parsed < 0) throw new Error('Enter a valid non-negative budget.');
+  return Math.round(parsed * 10 ** currencyDigits(currencyCode));
+}
+
+function formatBudget(amountMinor: number, currencyCode: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode }).format(
+      amountMinor / 10 ** currencyDigits(currencyCode),
+    );
+  } catch {
+    return `${amountMinor} ${currencyCode}`;
+  }
+}
+
 function useActiveDuration(startedAt: string | null): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -84,6 +119,7 @@ export function ClientsView({
   onUpdate,
   onArchive,
   onRestore,
+  onToggleFavorite,
 }: {
   tracker: TrackerState;
   busy: boolean;
@@ -91,12 +127,22 @@ export function ClientsView({
   onUpdate(input: { id: string; name: string; description: string }): Promise<boolean>;
   onArchive(id: string): Promise<boolean>;
   onRestore(id: string): Promise<boolean>;
+  onToggleFavorite(id: string): Promise<boolean>;
 }) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editDescription, setEditDescription] = useState('');
+  const [query, setQuery] = useState('');
+  const favoriteIds = new Set(
+    tracker.favorites
+      .filter((favorite) => favorite.kind === 'client')
+      .map((favorite) => favorite.entityId),
+  );
+  const filteredClients = tracker.clients.filter((client) =>
+    `${client.name} ${client.description}`.toLowerCase().includes(query.trim().toLowerCase()),
+  );
   async function submit(event: FormEvent) {
     event.preventDefault();
     await onCreate({ name, description });
@@ -115,14 +161,23 @@ export function ClientsView({
             {tracker.clients.filter((client) => !client.archivedAt).length}
           </span>
         </div>
-        {tracker.clients.length === 0 ? (
+        <label className="search-field">
+          Search clients
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Name or description"
+          />
+        </label>
+        {filteredClients.length === 0 ? (
           <EmptyState
             title="No clients yet"
             text="Create the first client to organize projects and time entries."
           />
         ) : (
           <div className="entity-list">
-            {tracker.clients.map((client) => {
+            {filteredClients.map((client) => {
               const editing = editingId === client.id;
               return (
                 <article
@@ -182,6 +237,16 @@ export function ClientsView({
                       </>
                     ) : (
                       <>
+                        <button
+                          className="text-button"
+                          aria-label={
+                            favoriteIds.has(client.id) ? 'Remove favorite' : 'Add favorite'
+                          }
+                          onClick={() => void onToggleFavorite(client.id)}
+                          type="button"
+                        >
+                          {favoriteIds.has(client.id) ? '★' : '☆'}
+                        </button>
                         <button
                           className="text-button"
                           onClick={() => {
@@ -272,14 +337,23 @@ export function ProjectsView({
   onSetStatus,
   onArchive,
   onRestore,
+  onToggleFavorite,
 }: {
   tracker: TrackerState;
   busy: boolean;
   onCreate(input: { clientId: string; name: string; description: string }): Promise<void>;
-  onUpdate(input: { id: string; name: string; description: string }): Promise<boolean>;
+  onUpdate(input: {
+    id: string;
+    name: string;
+    description: string;
+    estimatedSeconds: number | null;
+    budgetAmountMinor: number | null;
+    budgetCurrencyCode: string | null;
+  }): Promise<boolean>;
   onSetStatus(input: { id: string; status: EntityStatus }): Promise<boolean>;
   onArchive(id: string): Promise<boolean>;
   onRestore(id: string): Promise<boolean>;
+  onToggleFavorite(id: string): Promise<boolean>;
 }) {
   const activeClients = tracker.clients.filter((client) => client.archivedAt === null);
   const [clientId, setClientId] = useState(activeClients[0]?.id ?? '');
@@ -288,10 +362,41 @@ export function ProjectsView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editDescription, setEditDescription] = useState('');
+  const [editEstimateHours, setEditEstimateHours] = useState('');
+  const [editBudget, setEditBudget] = useState('');
+  const [editBudgetCurrency, setEditBudgetCurrency] = useState('EUR');
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
   const clientsById = useMemo(
     () => new Map(tracker.clients.map((client) => [client.id, client])),
     [tracker.clients],
   );
+  const favoriteIds = new Set(
+    tracker.favorites
+      .filter((favorite) => favorite.kind === 'project')
+      .map((favorite) => favorite.entityId),
+  );
+  const actualsByProject = new Map<string, number>();
+  for (const actual of tracker.workActuals)
+    actualsByProject.set(
+      actual.projectId,
+      (actualsByProject.get(actual.projectId) ?? 0) + actual.trackedSeconds,
+    );
+  const visibleProjects = tracker.projects.filter((project) => {
+    const parentName = clientsById.get(project.clientId)?.name ?? '';
+    const hierarchyArchived =
+      project.archivedAt !== null || clientsById.get(project.clientId)?.archivedAt !== null;
+    const matchesQuery = `${project.name} ${project.description} ${parentName}`
+      .toLowerCase()
+      .includes(query.trim().toLowerCase());
+    return (
+      matchesQuery &&
+      (statusFilter === 'all' ||
+        (statusFilter === 'archived'
+          ? hierarchyArchived
+          : !hierarchyArchived && project.status === statusFilter))
+    );
+  });
   async function submit(event: FormEvent) {
     event.preventDefault();
     await onCreate({ clientId, name, description });
@@ -310,14 +415,35 @@ export function ProjectsView({
             {tracker.projects.filter((project) => !project.archivedAt).length}
           </span>
         </div>
-        {tracker.projects.length === 0 ? (
+        <div className="hierarchy-filters">
+          <label className="search-field">
+            Search projects
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Project, client or description"
+            />
+          </label>
+          <label>
+            Status
+            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <option value="all">All</option>
+              <option value="not_started">Not started</option>
+              <option value="in_progress">In progress</option>
+              <option value="completed">Completed</option>
+              <option value="archived">Archived</option>
+            </select>
+          </label>
+        </div>
+        {visibleProjects.length === 0 ? (
           <EmptyState
             title="No projects yet"
             text="Every timer needs a project belonging to a client."
           />
         ) : (
           <div className="entity-list">
-            {tracker.projects.map((project) => {
+            {visibleProjects.map((project) => {
               const editing = editingId === project.id;
               const active =
                 project.archivedAt === null &&
@@ -337,6 +463,36 @@ export function ProjectsView({
                         onChange={(event) => setEditName(event.target.value)}
                       />
                       <input
+                        aria-label="Estimate in hours"
+                        type="number"
+                        min="0.01"
+                        step="0.25"
+                        placeholder="Estimate (hours)"
+                        value={editEstimateHours}
+                        onChange={(event) => setEditEstimateHours(event.target.value)}
+                      />
+                      <div className="budget-edit">
+                        <input
+                          aria-label="Budget amount"
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder="Budget"
+                          value={editBudget}
+                          onChange={(event) => setEditBudget(event.target.value)}
+                        />
+                        <input
+                          aria-label="Budget currency"
+                          maxLength={3}
+                          minLength={3}
+                          placeholder="EUR"
+                          value={editBudgetCurrency}
+                          onChange={(event) =>
+                            setEditBudgetCurrency(event.target.value.toUpperCase())
+                          }
+                        />
+                      </div>
+                      <input
                         aria-label="Project description"
                         maxLength={2000}
                         value={editDescription}
@@ -350,6 +506,18 @@ export function ProjectsView({
                         {clientsById.get(project.clientId)?.name} ·{' '}
                         {project.status.replace('_', ' ')}
                       </p>
+                      <small>
+                        Actual {formatDuration(actualsByProject.get(project.id) ?? 0)}
+                        {project.estimatedSeconds !== null
+                          ? ` / Estimate ${formatDuration(project.estimatedSeconds)}`
+                          : ''}
+                      </small>
+                      {project.budgetAmountMinor !== null && project.budgetCurrencyCode && (
+                        <small>
+                          Budget{' '}
+                          {formatBudget(project.budgetAmountMinor, project.budgetCurrencyCode)}
+                        </small>
+                      )}
                       {!active && (
                         <small>{project.archivedAt ? 'Archived' : 'Client archived'}</small>
                       )}
@@ -367,6 +535,11 @@ export function ProjectsView({
                                 id: project.id,
                                 name: editName,
                                 description: editDescription,
+                                estimatedSeconds: editEstimateHours.trim()
+                                  ? Math.round(Number(editEstimateHours) * 3600)
+                                  : null,
+                                budgetAmountMinor: parseBudgetInput(editBudget, editBudgetCurrency),
+                                budgetCurrencyCode: editBudget.trim() ? editBudgetCurrency : null,
                               })
                             )
                               setEditingId(null);
@@ -385,6 +558,16 @@ export function ProjectsView({
                       </>
                     ) : (
                       <>
+                        <button
+                          className="text-button"
+                          aria-label={
+                            favoriteIds.has(project.id) ? 'Remove favorite' : 'Add favorite'
+                          }
+                          onClick={() => void onToggleFavorite(project.id)}
+                          type="button"
+                        >
+                          {favoriteIds.has(project.id) ? '★' : '☆'}
+                        </button>
                         {active && (
                           <select
                             aria-label={`${project.name} status`}
@@ -408,6 +591,15 @@ export function ProjectsView({
                             setEditingId(project.id);
                             setEditName(project.name);
                             setEditDescription(project.description);
+                            setEditEstimateHours(
+                              project.estimatedSeconds === null
+                                ? ''
+                                : String(project.estimatedSeconds / 3600),
+                            );
+                            setEditBudget(
+                              budgetInput(project.budgetAmountMinor, project.budgetCurrencyCode),
+                            );
+                            setEditBudgetCurrency(project.budgetCurrencyCode ?? 'EUR');
                           }}
                           type="button"
                         >
@@ -517,14 +709,23 @@ export function TasksView({
   onSetStatus,
   onArchive,
   onRestore,
+  onToggleFavorite,
 }: {
   tracker: TrackerState;
   busy: boolean;
   onCreate(input: { projectId: string; name: string; description: string }): Promise<void>;
-  onUpdate(input: { id: string; name: string; description: string }): Promise<boolean>;
+  onUpdate(input: {
+    id: string;
+    name: string;
+    description: string;
+    estimatedSeconds: number | null;
+    budgetAmountMinor: number | null;
+    budgetCurrencyCode: string | null;
+  }): Promise<boolean>;
   onSetStatus(input: { id: string; status: EntityStatus }): Promise<boolean>;
   onArchive(id: string): Promise<boolean>;
   onRestore(id: string): Promise<boolean>;
+  onToggleFavorite(id: string): Promise<boolean>;
 }) {
   const clientsById = useMemo(
     () => new Map(tracker.clients.map((client) => [client.id, client])),
@@ -546,6 +747,37 @@ export function TasksView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editDescription, setEditDescription] = useState('');
+  const [editEstimateHours, setEditEstimateHours] = useState('');
+  const [editBudget, setEditBudget] = useState('');
+  const [editBudgetCurrency, setEditBudgetCurrency] = useState('EUR');
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const favoriteIds = new Set(
+    tracker.favorites
+      .filter((favorite) => favorite.kind === 'task')
+      .map((favorite) => favorite.entityId),
+  );
+  const actualsByTask = new Map<string, number>();
+  for (const actual of tracker.workActuals)
+    if (actual.taskId) actualsByTask.set(actual.taskId, actual.trackedSeconds);
+  const visibleTasks = tracker.tasks.filter((task) => {
+    const project = projectsById.get(task.projectId);
+    const clientName = project ? (clientsById.get(project.clientId)?.name ?? '') : '';
+    const hierarchyArchived =
+      task.archivedAt !== null ||
+      project?.archivedAt !== null ||
+      (project ? clientsById.get(project.clientId)?.archivedAt !== null : true);
+    const matchesQuery = `${task.name} ${task.description} ${project?.name ?? ''} ${clientName}`
+      .toLowerCase()
+      .includes(query.trim().toLowerCase());
+    return (
+      matchesQuery &&
+      (statusFilter === 'all' ||
+        (statusFilter === 'archived'
+          ? hierarchyArchived
+          : !hierarchyArchived && task.status === statusFilter))
+    );
+  });
   async function submit(event: FormEvent) {
     event.preventDefault();
     await onCreate({ projectId, name, description });
@@ -564,14 +796,35 @@ export function TasksView({
             {tracker.tasks.filter((task) => task.archivedAt === null).length}
           </span>
         </div>
-        {tracker.tasks.length === 0 ? (
+        <div className="hierarchy-filters">
+          <label className="search-field">
+            Search tasks
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Task, project or client"
+            />
+          </label>
+          <label>
+            Status
+            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <option value="all">All</option>
+              <option value="not_started">Not started</option>
+              <option value="in_progress">In progress</option>
+              <option value="completed">Completed</option>
+              <option value="archived">Archived</option>
+            </select>
+          </label>
+        </div>
+        {visibleTasks.length === 0 ? (
           <EmptyState
             title="No tasks yet"
             text="Tasks are optional. Add one when you want more detail in your time entries."
           />
         ) : (
           <div className="entity-list">
-            {tracker.tasks.map((task) => {
+            {visibleTasks.map((task) => {
               const project = projectsById.get(task.projectId);
               const client = project ? clientsById.get(project.clientId) : null;
               const active =
@@ -595,6 +848,36 @@ export function TasksView({
                         onChange={(event) => setEditName(event.target.value)}
                       />
                       <input
+                        aria-label="Estimate in hours"
+                        type="number"
+                        min="0.01"
+                        step="0.25"
+                        placeholder="Estimate (hours)"
+                        value={editEstimateHours}
+                        onChange={(event) => setEditEstimateHours(event.target.value)}
+                      />
+                      <div className="budget-edit">
+                        <input
+                          aria-label="Budget amount"
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder="Budget"
+                          value={editBudget}
+                          onChange={(event) => setEditBudget(event.target.value)}
+                        />
+                        <input
+                          aria-label="Budget currency"
+                          maxLength={3}
+                          minLength={3}
+                          placeholder="EUR"
+                          value={editBudgetCurrency}
+                          onChange={(event) =>
+                            setEditBudgetCurrency(event.target.value.toUpperCase())
+                          }
+                        />
+                      </div>
+                      <input
                         aria-label="Task description"
                         maxLength={2000}
                         value={editDescription}
@@ -609,6 +892,17 @@ export function TasksView({
                         {task.status.replace('_', ' ')}
                       </p>
                       {task.description && <p>{task.description}</p>}
+                      <small>
+                        Actual {formatDuration(actualsByTask.get(task.id) ?? 0)}
+                        {task.estimatedSeconds !== null
+                          ? ` / Estimate ${formatDuration(task.estimatedSeconds)}`
+                          : ''}
+                      </small>
+                      {task.budgetAmountMinor !== null && task.budgetCurrencyCode && (
+                        <small>
+                          Budget {formatBudget(task.budgetAmountMinor, task.budgetCurrencyCode)}
+                        </small>
+                      )}
                       {!active && (
                         <small>
                           {task.archivedAt ? 'Archived' : 'Parent project or client inactive'}
@@ -628,6 +922,11 @@ export function TasksView({
                                 id: task.id,
                                 name: editName,
                                 description: editDescription,
+                                estimatedSeconds: editEstimateHours.trim()
+                                  ? Math.round(Number(editEstimateHours) * 3600)
+                                  : null,
+                                budgetAmountMinor: parseBudgetInput(editBudget, editBudgetCurrency),
+                                budgetCurrencyCode: editBudget.trim() ? editBudgetCurrency : null,
                               })
                             )
                               setEditingId(null);
@@ -646,6 +945,14 @@ export function TasksView({
                       </>
                     ) : (
                       <>
+                        <button
+                          className="text-button"
+                          aria-label={favoriteIds.has(task.id) ? 'Remove favorite' : 'Add favorite'}
+                          onClick={() => void onToggleFavorite(task.id)}
+                          type="button"
+                        >
+                          {favoriteIds.has(task.id) ? '★' : '☆'}
+                        </button>
                         {active && (
                           <select
                             aria-label={`${task.name} status`}
@@ -669,6 +976,15 @@ export function TasksView({
                             setEditingId(task.id);
                             setEditName(task.name);
                             setEditDescription(task.description);
+                            setEditEstimateHours(
+                              task.estimatedSeconds === null
+                                ? ''
+                                : String(task.estimatedSeconds / 3600),
+                            );
+                            setEditBudget(
+                              budgetInput(task.budgetAmountMinor, task.budgetCurrencyCode),
+                            );
+                            setEditBudgetCurrency(task.budgetCurrencyCode ?? 'EUR');
                           }}
                           type="button"
                         >
@@ -786,20 +1102,53 @@ export function TimerView({
     () => new Map(tracker.clients.map((client) => [client.id, client])),
     [tracker.clients],
   );
-  const availableProjects = tracker.projects.filter(
-    (project) =>
-      project.status !== 'completed' &&
-      project.archivedAt === null &&
-      clientsById.get(project.clientId)?.archivedAt === null,
+  const favoriteProjectIds = new Set(
+    tracker.favorites
+      .filter((favorite) => favorite.kind === 'project')
+      .map((favorite) => favorite.entityId),
   );
+  const recentProjectOrder = new Map<string, number>();
+  tracker.recentEntries.forEach((entry, index) => {
+    if (!recentProjectOrder.has(entry.projectId)) recentProjectOrder.set(entry.projectId, index);
+  });
+  const availableProjects = tracker.projects
+    .filter(
+      (project) =>
+        project.status !== 'completed' &&
+        project.archivedAt === null &&
+        clientsById.get(project.clientId)?.archivedAt === null,
+    )
+    .sort(
+      (left, right) =>
+        Number(!favoriteProjectIds.has(left.id)) - Number(!favoriteProjectIds.has(right.id)) ||
+        (recentProjectOrder.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
+          (recentProjectOrder.get(right.id) ?? Number.MAX_SAFE_INTEGER),
+    );
   const [projectId, setProjectId] = useState(availableProjects[0]?.id ?? '');
   const [taskId, setTaskId] = useState('');
   const [note, setNote] = useState('');
   const activeSeconds = useActiveDuration(tracker.activeEntry?.startedAt ?? null);
-  const availableTasks = tracker.tasks.filter(
-    (task) =>
-      task.projectId === projectId && task.archivedAt === null && task.status !== 'completed',
+  const favoriteTaskIds = new Set(
+    tracker.favorites
+      .filter((favorite) => favorite.kind === 'task')
+      .map((favorite) => favorite.entityId),
   );
+  const recentTaskOrder = new Map<string, number>();
+  tracker.recentEntries.forEach((entry, index) => {
+    if (entry.taskId && !recentTaskOrder.has(entry.taskId))
+      recentTaskOrder.set(entry.taskId, index);
+  });
+  const availableTasks = tracker.tasks
+    .filter(
+      (task) =>
+        task.projectId === projectId && task.archivedAt === null && task.status !== 'completed',
+    )
+    .sort(
+      (left, right) =>
+        Number(!favoriteTaskIds.has(left.id)) - Number(!favoriteTaskIds.has(right.id)) ||
+        (recentTaskOrder.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
+          (recentTaskOrder.get(right.id) ?? Number.MAX_SAFE_INTEGER),
+    );
   if (tracker.activeEntry)
     return (
       <div className="timer-workspace">
@@ -846,6 +1195,8 @@ export function TimerView({
             >
               {availableProjects.map((project) => (
                 <option key={project.id} value={project.id}>
+                  {favoriteProjectIds.has(project.id) ? '★ ' : ''}
+                  {recentProjectOrder.has(project.id) ? '↻ ' : ''}
                   {clientsById.get(project.clientId)?.name} · {project.name}
                 </option>
               ))}
@@ -857,6 +1208,8 @@ export function TimerView({
               <option value="">No task</option>
               {availableTasks.map((task) => (
                 <option key={task.id} value={task.id}>
+                  {favoriteTaskIds.has(task.id) ? '★ ' : ''}
+                  {recentTaskOrder.has(task.id) ? '↻ ' : ''}
                   {task.name}
                 </option>
               ))}
@@ -915,6 +1268,8 @@ export function TimerView({
         >
           {availableProjects.map((project) => (
             <option key={project.id} value={project.id}>
+              {favoriteProjectIds.has(project.id) ? '★ ' : ''}
+              {recentProjectOrder.has(project.id) ? '↻ ' : ''}
               {clientsById.get(project.clientId)?.name} · {project.name}
             </option>
           ))}
@@ -926,6 +1281,8 @@ export function TimerView({
           <option value="">No task</option>
           {availableTasks.map((task) => (
             <option key={task.id} value={task.id}>
+              {favoriteTaskIds.has(task.id) ? '★ ' : ''}
+              {recentTaskOrder.has(task.id) ? '↻ ' : ''}
               {task.name}
             </option>
           ))}
@@ -987,7 +1344,13 @@ export function TimeEntriesView({
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [projectId, setProjectId] = useState(tracker.projects[0]?.id ?? '');
+  const availableProjects = tracker.projects.filter(
+    (project) =>
+      project.archivedAt === null &&
+      project.status !== 'completed' &&
+      tracker.clients.find((client) => client.id === project.clientId)?.archivedAt === null,
+  );
+  const [projectId, setProjectId] = useState(availableProjects[0]?.id ?? '');
   const [taskId, setTaskId] = useState('');
   const [startedAt, setStartedAt] = useState(() =>
     toLocalDateTimeValue(new Date(now.getTime() - 60 * 60 * 1000)),
@@ -995,16 +1358,36 @@ export function TimeEntriesView({
   const [endedAt, setEndedAt] = useState(() => toLocalDateTimeValue(now));
   const [note, setNote] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
-  const availableProjects = tracker.projects.filter(
-    (project) =>
-      project.archivedAt === null &&
-      project.status !== 'completed' &&
-      tracker.clients.find((client) => client.id === project.clientId)?.archivedAt === null,
+  const favoriteProjectIds = new Set(
+    tracker.favorites
+      .filter((favorite) => favorite.kind === 'project')
+      .map((favorite) => favorite.entityId),
   );
-  const availableTasks = tracker.tasks.filter(
-    (task) =>
-      task.projectId === projectId && task.archivedAt === null && task.status !== 'completed',
+  const recentProjectOrder = new Map<string, number>();
+  tracker.recentEntries.forEach((entry, index) => {
+    if (!recentProjectOrder.has(entry.projectId)) recentProjectOrder.set(entry.projectId, index);
+  });
+  const favoriteTaskIds = new Set(
+    tracker.favorites
+      .filter((favorite) => favorite.kind === 'task')
+      .map((favorite) => favorite.entityId),
   );
+  const recentTaskOrder = new Map<string, number>();
+  tracker.recentEntries.forEach((entry, index) => {
+    if (entry.taskId && !recentTaskOrder.has(entry.taskId))
+      recentTaskOrder.set(entry.taskId, index);
+  });
+  const availableTasks = tracker.tasks
+    .filter(
+      (task) =>
+        task.projectId === projectId && task.archivedAt === null && task.status !== 'completed',
+    )
+    .sort(
+      (left, right) =>
+        Number(!favoriteTaskIds.has(left.id)) - Number(!favoriteTaskIds.has(right.id)) ||
+        (recentTaskOrder.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
+          (recentTaskOrder.get(right.id) ?? Number.MAX_SAFE_INTEGER),
+    );
 
   useEffect(() => {
     let current = true;
@@ -1223,6 +1606,8 @@ export function TimeEntriesView({
               >
                 {availableProjects.map((project) => (
                   <option key={project.id} value={project.id}>
+                    {favoriteProjectIds.has(project.id) ? '★ ' : ''}
+                    {recentProjectOrder.has(project.id) ? '↻ ' : ''}
                     {tracker.clients.find((client) => client.id === project.clientId)?.name} ·{' '}
                     {project.name}
                   </option>
@@ -1239,6 +1624,8 @@ export function TimeEntriesView({
                 <option value="">No task</option>
                 {availableTasks.map((task) => (
                   <option key={task.id} value={task.id}>
+                    {favoriteTaskIds.has(task.id) ? '★ ' : ''}
+                    {recentTaskOrder.has(task.id) ? '↻ ' : ''}
                     {task.name}
                   </option>
                 ))}

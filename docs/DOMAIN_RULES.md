@@ -30,6 +30,16 @@ Resolution: `Task override > Project override > Client`.
 
 Work type determines whether billing components count as billable value. Non-billable/learning activity produces zero time-derived billable amount.
 
+## Planning and discovery
+
+Projects and Tasks may carry a positive time estimate and an optional non-negative budget in
+integer minor units with an ISO currency code. Tracked actuals are derived from closed entries' raw
+seconds; they are never stored on the entity and continue to include completed or archived work.
+Favorites are machine-local and are not part of `.obtracker` interchange. Recent projects and Tasks
+are derived from time-entry start order rather than separately persisted recency state. Search and
+status filters include archived records for history, while timer selectors exclude archived and
+completed work and prioritize favorites and recently used items.
+
 ## Billing
 
 Billing model is independent of work type: `none`, `hourly`, `fixed`.

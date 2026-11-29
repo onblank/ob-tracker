@@ -502,6 +502,51 @@ select:focus {
 .entry-list {
   display: grid;
 }
+.search-field {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+  color: #687386;
+  font-size: 12px;
+}
+.hierarchy-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(140px, 0.35fr);
+  gap: 12px;
+  align-items: end;
+  margin-bottom: 12px;
+}
+.hierarchy-filters label,
+.budget-edit {
+  display: grid;
+  gap: 6px;
+  color: #687386;
+  font-size: 12px;
+}
+.budget-edit {
+  grid-template-columns: minmax(0, 1fr) 72px;
+}
+.entity-edit-fields {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr);
+  gap: 7px;
+}
+.entity-row-content {
+  flex: 1;
+}
+.entity-row-content small {
+  display: block;
+  margin-top: 5px;
+  color: #758094;
+  font-size: 11px;
+}
+.entity-row-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 9px;
+}
 .entity-row,
 .entry-row {
   min-height: 70px;

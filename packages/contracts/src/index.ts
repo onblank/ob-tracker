@@ -34,10 +34,26 @@ export interface Project {
   readonly status: EntityStatus;
   readonly colorHex: string | null;
   readonly workTypeOverride: WorkType | null;
+  readonly estimatedSeconds: number | null;
+  readonly budgetAmountMinor: number | null;
+  readonly budgetCurrencyCode: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly completedAt: string | null;
   readonly archivedAt: string | null;
+}
+
+export interface Favorite {
+  readonly id: string;
+  readonly kind: 'client' | 'project' | 'task';
+  readonly entityId: string;
+  readonly createdAt: string;
+}
+
+export interface WorkActual {
+  readonly projectId: string;
+  readonly taskId: string | null;
+  readonly trackedSeconds: number;
 }
 
 export interface Task {
@@ -167,6 +183,11 @@ export interface TaskRepository {
   setStatus(id: string, status: EntityStatus, completedAt: string | null, updatedAt: string): void;
   setArchivedAt(id: string, archivedAt: string | null, updatedAt: string): void;
 }
+export interface FavoriteRepository {
+  listForWorker(workerId: string): Favorite[];
+  create(workerId: string, favorite: Favorite): void;
+  delete(workerId: string, kind: Favorite['kind'], entityId: string): void;
+}
 export interface BillingTermRepository {
   findEffectiveForClient(clientId: string, at: string): BillingTerm | null;
   findEffectiveForProject(projectId: string, at: string): BillingTerm | null;
@@ -180,6 +201,8 @@ export interface TimeEntryRepository {
   updateClosed(input: UpdateClosedTimeEntryInput): void;
   hasOverlap(workerId: string, startedAt: string, endedAt: string, excludeId?: string): boolean;
   listSince(workerId: string, since: string): TimeEntryListItem[];
+  listRecent(workerId: string, limit: number): TimeEntryListItem[];
+  listWorkActuals(workerId: string): WorkActual[];
   listStartedBetween(
     workerId: string,
     startInclusive: string,

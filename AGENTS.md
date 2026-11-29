@@ -40,9 +40,11 @@ Read the closest nested `AGENTS.md` too.
 
 This is an independent pnpm/Turborepo repository with the Electron desktop shell, Clean Architecture
 package boundaries, SQLite migrations, domain policies/tests, a documented `.obtracker` v1 contract
-and native packaging configuration. The renderer currently provides the application shell and local
-onboarding foundation; do not describe every planned navigation area or end-user workflow as shipped.
-There is no Central importer or runtime connection in this repository.
+and native packaging configuration. The renderer currently implements onboarding, timer switching,
+daily history, Client/Project/Task lifecycle, optional Task tracking, local favorites, recency-based
+selection, planning estimates/budgets and hierarchy search/status filters. Iterations 3.1 and 3.2 are
+under open PRs and still require integration validation on `dev`; other navigation areas remain
+planned foundations. There is no Central importer or runtime connection in this repository.
 
 Central has a separate internal browser app at `../central/apps/tracker` for authenticated onBlank
 workers. It may reproduce relevant product workflows and domain semantics, but it is not this

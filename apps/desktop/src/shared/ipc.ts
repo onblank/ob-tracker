@@ -13,6 +13,8 @@ import type {
   EntityArchiveInput,
   SetEntityStatusInput,
   TrackerState,
+  PlanningEditInput,
+  ToggleFavoriteInput,
 } from '@obt/application';
 
 export const IPC = {
@@ -33,6 +35,7 @@ export const IPC = {
   taskStatus: 'task:status',
   taskArchive: 'task:archive',
   taskRestore: 'task:restore',
+  favoriteToggle: 'favorite:toggle',
   timerStart: 'timer:start',
   timerSwitch: 'timer:switch',
   timerStop: 'timer:stop',
@@ -52,14 +55,15 @@ export interface ObTrackerDesktopApi {
   updateClient(input: EditEntityInput): Promise<TrackerState>;
   archiveClient(input: EntityArchiveInput): Promise<TrackerState>;
   restoreClient(input: EntityArchiveInput): Promise<TrackerState>;
-  updateProject(input: EditEntityInput): Promise<TrackerState>;
+  updateProject(input: PlanningEditInput): Promise<TrackerState>;
   setProjectStatus(input: SetEntityStatusInput): Promise<TrackerState>;
   archiveProject(input: EntityArchiveInput): Promise<TrackerState>;
   restoreProject(input: EntityArchiveInput): Promise<TrackerState>;
-  updateTask(input: EditEntityInput): Promise<TrackerState>;
+  updateTask(input: PlanningEditInput): Promise<TrackerState>;
   setTaskStatus(input: SetEntityStatusInput): Promise<TrackerState>;
   archiveTask(input: EntityArchiveInput): Promise<TrackerState>;
   restoreTask(input: EntityArchiveInput): Promise<TrackerState>;
+  toggleFavorite(input: ToggleFavoriteInput): Promise<TrackerState>;
   startTimer(input: StartTimerInput): Promise<TrackerState>;
   switchTimer(input: StartTimerInput): Promise<TrackerState>;
   stopTimer(): Promise<TrackerState>;
