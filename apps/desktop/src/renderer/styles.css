@@ -759,6 +759,25 @@ select:focus {
   color: var(--text);
   font-weight: 800;
 }
+.portable-action-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 150px;
+  min-width: 150px;
+  height: 46px;
+  margin-top: 0;
+  padding: 0 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+.import-button {
+  border: 0;
+  background: var(--onblank-signal-lime);
+  color: var(--onblank-navy);
+}
 .secondary-button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
