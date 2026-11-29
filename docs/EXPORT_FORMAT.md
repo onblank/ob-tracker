@@ -70,6 +70,23 @@ These headers are also exposed as constants by `@obt/import-export`; change them
 - Money uses integer minor units.
 - Currency uses uppercase three-letter code.
 - Booleans are not currently part of the shared v1 tables.
+- CSV files use CRLF records; text values are quoted and embedded quotes are doubled. Quoted empty
+  text remains distinct from an unquoted empty/null value.
+- Import rejects invalid UTF-8, unexpected headers, extra/missing columns, unsafe integers and
+  unsupported enum or row combinations.
+
+## Current application support
+
+The desktop export/import flow implements this v1 contract. Import validates the full archive
+before opening the database transaction, including ZIP entry names/count, CRC, manifest, hashes,
+row counts, schemas, references, billing-term intervals and time-entry overlap. Archives larger
+than 250 MiB, entries larger than 100 MiB, unsafe compression ratios, encrypted/multi-disk/ZIP64
+containers and non-regular entries are rejected. The UI previews the worker and record count and
+requires confirmation before import. Import is transactional and refreshes the visible tracker
+state after success.
+
+Import history, application settings, favorites, backup files/history and machine-local paths are
+not included in the archive. Import history is stored locally only after a successful transaction.
 
 ## Import v1
 

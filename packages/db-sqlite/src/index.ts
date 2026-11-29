@@ -979,3 +979,4 @@ export class SqliteUnitOfWork implements UnitOfWork {
 }
 
 export * from './backups';
+export * from './portable';

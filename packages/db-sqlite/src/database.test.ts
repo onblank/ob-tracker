@@ -53,6 +53,7 @@ import {
   installSqliteRestore,
   recoverInterruptedSqliteRestore,
   mergeLocalBackupHistory,
+  SqlitePortableTransferRepository,
 } from './index';
 
 const roots: string[] = [];
@@ -1210,5 +1211,90 @@ describe('SQLite backups and restore', () => {
       name: 'Current version',
     });
     recovered.close();
+  });
+});
+
+describe('portable transfer repository', () => {
+  it('imports shared records transactionally, skips equivalent IDs, and records archive idempotency locally', () => {
+    const source = makeDb();
+    seedHierarchy(source);
+    const sourceTransfer = new SqlitePortableTransferRepository(source);
+    const data = sourceTransfer.exportData();
+    const targetDirectory = mkdtempSync(join(tmpdir(), 'obt-portable-import-'));
+    roots.push(targetDirectory);
+    const target = openDatabase(join(targetDirectory, 'target.sqlite'));
+    migrateDatabase(target, resolve(process.cwd(), 'packages/db-sqlite/migrations'));
+    const targetTransfer = new SqlitePortableTransferRepository(target);
+    const metadata = {
+      exportId: '00000000-0000-4000-8000-000000000099',
+      schemaVersion: 1,
+      archiveSha256: 'a'.repeat(64),
+      sourceFilename: 'sample.obtracker',
+    };
+    expect(targetTransfer.importData(data, metadata)).toEqual({
+      imported: 4,
+      skipped: 0,
+      alreadyImported: false,
+    });
+    expect(targetTransfer.exportData()).toEqual(data);
+    expect(targetTransfer.importData(data, metadata)).toEqual({
+      imported: 0,
+      skipped: 4,
+      alreadyImported: true,
+    });
+    expect(target.prepare('SELECT COUNT(*) AS count FROM favorites').get()).toEqual({ count: 0 });
+    expect(new SqliteSettingsRepository(target).get().defaultCurrencyCode).toBe('EUR');
+    target.close();
+    source.close();
+  });
+
+  it('rejects a different worker and rolls back new rows when a later UUID conflicts', () => {
+    const source = makeDb();
+    seedHierarchy(source);
+    const data = new SqlitePortableTransferRepository(source).exportData();
+    const targetDirectory = mkdtempSync(join(tmpdir(), 'obt-portable-conflict-'));
+    roots.push(targetDirectory);
+    const target = openDatabase(join(targetDirectory, 'target.sqlite'));
+    migrateDatabase(target, resolve(process.cwd(), 'packages/db-sqlite/migrations'));
+    seedHierarchy(target);
+    target.prepare('UPDATE clients SET name = ? WHERE id = ?').run('Conflicting name', ids.client);
+    const targetTransfer = new SqlitePortableTransferRepository(target);
+    const extraClient = {
+      ...data.clients[0]!,
+      id: '00000000-0000-4000-8000-000000000050',
+      name: 'Would be rolled back',
+    };
+    expect(() =>
+      targetTransfer.importData(
+        { ...data, clients: [extraClient, ...data.clients] },
+        {
+          exportId: '00000000-0000-4000-8000-000000000098',
+          schemaVersion: 1,
+          archiveSha256: 'b'.repeat(64),
+          sourceFilename: null,
+        },
+      ),
+    ).toThrow(/Conflicting clients record/);
+    expect(
+      target.prepare('SELECT id FROM clients WHERE id = ?').get(extraClient.id),
+    ).toBeUndefined();
+    expect(target.prepare('SELECT COUNT(*) AS count FROM import_history').get()).toEqual({
+      count: 0,
+    });
+
+    const differentWorker = {
+      ...data,
+      workers: [{ ...data.workers[0]!, id: '00000000-0000-4000-8000-000000000051' }],
+    };
+    expect(() =>
+      targetTransfer.importData(differentWorker, {
+        exportId: '00000000-0000-4000-8000-000000000097',
+        schemaVersion: 1,
+        archiveSha256: 'c'.repeat(64),
+        sourceFilename: null,
+      }),
+    ).toThrow(/different Worker/);
+    target.close();
+    source.close();
   });
 });

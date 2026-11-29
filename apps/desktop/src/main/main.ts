@@ -10,7 +10,7 @@ import {
   Tray,
 } from 'electron';
 import type { MessageBoxOptions, OpenDialogOptions, SaveDialogOptions } from 'electron';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -46,6 +46,8 @@ import {
   StopTimerAt,
   UpdateDesktopPreferences,
   UpdateBackupPreferences,
+  ExportPortableData,
+  ImportPortableData,
 } from '@obt/application';
 import type {
   CompleteOnboardingInput,
@@ -86,9 +88,11 @@ import {
   installSqliteRestore,
   recoverInterruptedSqliteRestore,
   mergeLocalBackupHistory,
+  SqlitePortableTransferRepository,
 } from '@obt/db-sqlite';
 import { IPC } from '../shared/ipc';
 import { serializeReportCsv } from '@obt/import-export';
+import { NativeObtrackerCodec } from '@obt/import-export/native';
 
 class SystemClock implements Clock {
   public now(): Date {
@@ -354,6 +358,16 @@ async function start(): Promise<void> {
   const stopTimerAt = new StopTimerAt(workers, entries, unitOfWork, clock, timeZone);
   const updateDesktopPreferences = new UpdateDesktopPreferences(settings);
   const updateBackupPreferences = new UpdateBackupPreferences(settings);
+  const portableTransferRepository = new SqlitePortableTransferRepository(db);
+  const portableCodec = new NativeObtrackerCodec();
+  const exportPortableData = new ExportPortableData(
+    portableTransferRepository,
+    portableCodec,
+    clock,
+    ids,
+    app.getVersion(),
+  );
+  const importPortableData = new ImportPortableData(portableTransferRepository, portableCodec);
 
   async function createBackup(kind: 'regular' | 'pre-restore' = 'regular') {
     const preferences = settings.get();
@@ -653,6 +667,57 @@ async function start(): Promise<void> {
     if (result.canceled || !result.filePath) return false;
     await writeFile(result.filePath, csv, 'utf8');
     return true;
+  });
+  ipcMain.handle(IPC.portableExport, async () => {
+    const bytes = Buffer.from(exportPortableData.execute());
+    const defaultPath = join(
+      app.getPath('documents'),
+      `ob-tracker-export-${new Date().toISOString().replaceAll(':', '-').replaceAll('.', '-')}.obtracker`,
+    );
+    const options: SaveDialogOptions = {
+      title: 'Export portable OB-Tracker data',
+      defaultPath,
+      filters: [{ name: 'OB-Tracker archive', extensions: ['obtracker'] }],
+    };
+    const result = mainWindow
+      ? await dialog.showSaveDialog(mainWindow, options)
+      : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return false;
+    await writeFile(result.filePath, bytes);
+    return true;
+  });
+  ipcMain.handle(IPC.portableImport, async () => {
+    const options: OpenDialogOptions = {
+      title: 'Import portable OB-Tracker data',
+      filters: [{ name: 'OB-Tracker archive', extensions: ['obtracker'] }],
+      properties: ['openFile'],
+    };
+    const selection = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, options)
+      : await dialog.showOpenDialog(options);
+    const sourceFilename = selection.filePaths[0];
+    if (selection.canceled || !sourceFilename) return null;
+    const fileInfo = await stat(sourceFilename);
+    if (!fileInfo.isFile() || fileInfo.size > 250 * 1024 * 1024)
+      throw new Error('The selected archive is not a regular file or exceeds 250 MB.');
+    const bytes = await readFile(sourceFilename);
+    const preview = importPortableData.preview(bytes);
+    const confirmOptions = {
+      type: 'question' as const,
+      title: 'Import portable data?',
+      message: `Import ${preview.recordCount} shared records from ${basename(sourceFilename)}?`,
+      detail: `Worker: ${preview.workerName}. Identical IDs are skipped. Conflicting IDs, a different Worker, damaged data, or overlaps abort the entire import. Local settings, favorites and backup history are not imported.`,
+      buttons: ['Cancel', 'Import records'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    };
+    const confirmation = mainWindow
+      ? await dialog.showMessageBox(mainWindow, confirmOptions)
+      : await dialog.showMessageBox(confirmOptions);
+    if (confirmation.response !== 1) return null;
+    const result = importPortableData.execute(bytes, basename(sourceFilename));
+    return { ...result, filename: basename(sourceFilename) };
   });
   ipcMain.handle(IPC.desktopPreferencesUpdate, (_event, input: unknown) => {
     const updated = updateDesktopPreferences.execute(input as UpdateDesktopPreferencesInput);

@@ -97,11 +97,13 @@ export const NATIVE_HEADERS = {
   ],
 } as const satisfies Record<(typeof NATIVE_SHARED_FILES)[number], readonly string[]>;
 
-export const manifestFileSchema = z.object({
-  name: z.enum(NATIVE_SHARED_FILES),
-  rowCount: z.number().int().nonnegative(),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
-});
+export const manifestFileSchema = z
+  .object({
+    name: z.enum(NATIVE_SHARED_FILES),
+    rowCount: z.number().int().nonnegative(),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .strict();
 
 export const nativeManifestSchema = z
   .object({
@@ -113,6 +115,7 @@ export const nativeManifestSchema = z
     workerId: z.string().uuid(),
     files: z.array(manifestFileSchema).length(NATIVE_SHARED_FILES.length),
   })
+  .strict()
   .superRefine((manifest, context) => {
     const names = new Set(manifest.files.map((file) => file.name));
     for (const required of NATIVE_SHARED_FILES) {

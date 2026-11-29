@@ -44,8 +44,9 @@ and native packaging configuration. The renderer currently implements onboarding
 daily history, Client/Project/Task lifecycle, optional Task tracking, local favorites, recency-based
 selection, planning estimates/budgets, hierarchy search/status filters, effective-dated billing,
 day/week/month reports with generic CSV export, idle resolution, configurable tray/shortcut controls
-and local verified backup/restore. Iterations 3.1–5.2 are under open PRs and still require
-integration validation on `dev`;
+and local verified backup/restore. Iterations 3.1–5.3 are under open PRs and still require
+integration validation on `dev`; 5.3 adds the v1 portable archive export/import flow, with settings
+and other desktop-local state excluded;
 other navigation areas remain planned foundations. There is no Central importer or runtime
 connection in this repository.
 

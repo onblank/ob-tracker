@@ -320,6 +320,9 @@ importers:
 
   packages/import-export:
     dependencies:
+      '@obt/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@obt/domain':
         specifier: workspace:*
         version: link:../domain

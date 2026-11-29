@@ -160,6 +160,48 @@ export interface TimeEntryListItem extends TimeEntry {
   readonly taskName: string | null;
 }
 
+export interface PortableDataSet {
+  readonly workers: readonly Worker[];
+  readonly clients: readonly Client[];
+  readonly projects: readonly Project[];
+  readonly tasks: readonly Task[];
+  readonly billingTerms: readonly BillingTerm[];
+  readonly timeEntries: readonly TimeEntry[];
+}
+
+export interface PortableArchiveMetadata {
+  readonly exportId: string;
+  readonly schemaVersion: number;
+  readonly archiveSha256: string;
+  readonly sourceFilename: string | null;
+}
+
+export interface PortableImportResult {
+  readonly imported: number;
+  readonly skipped: number;
+  readonly alreadyImported: boolean;
+}
+
+export interface PortableTransferRepository {
+  exportData(): PortableDataSet;
+  importData(data: PortableDataSet, metadata: PortableArchiveMetadata): PortableImportResult;
+}
+
+export interface PortableTransferCodec {
+  serialize(
+    data: PortableDataSet,
+    metadata: {
+      readonly exportId: string;
+      readonly appVersion: string;
+      readonly exportedAt: string;
+    },
+  ): Uint8Array;
+  parse(bytes: Uint8Array): {
+    readonly data: PortableDataSet;
+    readonly metadata: PortableArchiveMetadata;
+  };
+}
+
 export interface CloseTimeEntryInput {
   readonly id: string;
   readonly endedAt: string;

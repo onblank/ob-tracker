@@ -119,7 +119,16 @@ entries or distorted totals.
       integrated and validated on `dev`.
 - [ ] **5.3 — Portable interchange.** Exercise version/hash validation and transactional
       `.obtracker` import/export, including damaged files and conflicts. Confirm that local settings
-      stay out of interchange and incompatible input leaves existing records intact.
+      stay out of interchange and incompatible input leaves existing records intact. Implemented on
+      `feature/portable-interchange`: the desktop now exports and previews/imports the documented v1
+      ZIP-compatible format; archive size, entries, CRC, strict UTF-8, manifest, SHA-256, row counts,
+      CSV schemas/types, references, billing history and overlapping entries are validated before
+      persistence. The SQLite adapter imports in one transaction, adopts a worker only on an empty
+      install, skips identical IDs, rejects conflicts and records local import history. The UI
+      refreshes after a successful import. Automated coverage was added for round trips,
+      relational and interval validation, idempotency, worker mismatch, local-state preservation and
+      rollback. Keep open until checks pass and the stacked PRs are integrated and validated on
+      `dev`.
 
 **Exit:** a worker can recover or move their records explicitly and continue tracking offline.
 

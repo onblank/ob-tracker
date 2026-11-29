@@ -23,6 +23,7 @@ import type {
   UpdateBackupPreferencesInput,
 } from '@obt/application';
 import type { TimeReport } from '@obt/contracts';
+import type { PortableImportResult } from '@obt/contracts';
 import type { AppSettings } from '@obt/settings';
 
 export const IPC = {
@@ -61,6 +62,8 @@ export const IPC = {
   backupCreate: 'backup:create',
   backupChooseDirectory: 'backup:choose-directory',
   backupResetDirectory: 'backup:reset-directory',
+  portableExport: 'portable:export',
+  portableImport: 'portable:import',
   backupPreferencesUpdate: 'backup:preferences-update',
   backupRestore: 'backup:restore',
   windowHide: 'window:hide',
@@ -119,5 +122,7 @@ export interface ObTrackerDesktopApi {
     input: Pick<UpdateBackupPreferencesInput, 'backupReminderDays' | 'backupRetentionCount'>,
   ): Promise<AppSettings>;
   restoreBackup(): Promise<boolean>;
+  exportPortableArchive(): Promise<boolean>;
+  importPortableArchive(): Promise<(PortableImportResult & { readonly filename: string }) | null>;
   hideWindow(): Promise<void>;
 }

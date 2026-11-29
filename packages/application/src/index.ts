@@ -6,6 +6,8 @@ import type {
   UnitOfWork,
   Worker,
   WorkerRepository,
+  PortableTransferCodec,
+  PortableTransferRepository,
 } from '@obt/contracts';
 import { settingsSchema, type AppSettings } from '@obt/settings';
 
@@ -110,6 +112,57 @@ export class UpdateBackupPreferences {
     const next = settingsSchema.parse({ ...this.settings.get(), ...input });
     this.settings.update(next);
     return next;
+  }
+}
+
+export class ExportPortableData {
+  public constructor(
+    private readonly repository: PortableTransferRepository,
+    private readonly codec: PortableTransferCodec,
+    private readonly clock: Clock,
+    private readonly ids: IdGenerator,
+    private readonly appVersion: string,
+  ) {}
+
+  public execute(): Uint8Array {
+    const data = this.repository.exportData();
+    if (data.workers.length !== 1) throw new Error('Portable export requires one local worker.');
+    return this.codec.serialize(data, {
+      exportId: this.ids.generate(),
+      appVersion: this.appVersion,
+      exportedAt: this.clock.now().toISOString(),
+    });
+  }
+}
+
+export class ImportPortableData {
+  public constructor(
+    private readonly repository: PortableTransferRepository,
+    private readonly codec: PortableTransferCodec,
+  ) {}
+
+  public preview(bytes: Uint8Array) {
+    const parsed = this.codec.parse(bytes);
+    return {
+      workerName: parsed.data.workers[0]?.displayName ?? 'Unknown Worker',
+      recordCount:
+        parsed.data.workers.length +
+        parsed.data.clients.length +
+        parsed.data.projects.length +
+        parsed.data.tasks.length +
+        parsed.data.billingTerms.length +
+        parsed.data.timeEntries.length,
+      schemaVersion: parsed.metadata.schemaVersion,
+      exportId: parsed.metadata.exportId,
+    };
+  }
+
+  public execute(bytes: Uint8Array, sourceFilename: string | null) {
+    const parsed = this.codec.parse(bytes);
+    return this.repository.importData(parsed.data, {
+      ...parsed.metadata,
+      sourceFilename,
+    });
   }
 }
 
