@@ -7,6 +7,17 @@ import {
   CreateManualTimeEntry,
   CreateProject,
   CreateTask,
+  UpdateClient,
+  UpdateProject,
+  UpdateTask,
+  SetProjectStatus,
+  SetTaskStatus,
+  SetClientArchived,
+  RestoreClient,
+  SetProjectArchived,
+  RestoreProject,
+  SetTaskArchived,
+  RestoreTask,
   GetTrackerState,
   GetDailyHistory,
   EditTimeEntry,
@@ -202,6 +213,91 @@ describe('SQLite schema', () => {
         '2026-09-15T11:00:00.000Z',
       ),
     ).toThrow();
+    db.close();
+  });
+});
+
+describe('Client, Project and Task lifecycle', () => {
+  it('edits, validates status and archive transitions, and restores parents before children', () => {
+    const db = makeDb();
+    seedHierarchy(db);
+    const workers = new SqliteWorkerRepository(db);
+    const clients = new SqliteClientRepository(db);
+    const projects = new SqliteProjectRepository(db);
+    const tasks = new SqliteTaskRepository(db);
+    const billingTerms = new SqliteBillingTermRepository(db);
+    const entries = new SqliteTimeEntryRepository(db);
+    const settings = new SqliteSettingsRepository(db);
+    const unitOfWork = new SqliteUnitOfWork(db);
+    const clock = new MutableClock(new Date('2026-09-15T10:00:00.000Z'));
+    const generatedIds = new SequenceIds();
+
+    const updateClient = new UpdateClient(clients, clock);
+    const updateProject = new UpdateProject(projects, clock);
+    const updateTask = new UpdateTask(tasks, clock);
+    const setProjectStatus = new SetProjectStatus(workers, projects, entries, clock);
+    const setTaskStatus = new SetTaskStatus(workers, clients, projects, tasks, entries, clock);
+    const archiveClient = new SetClientArchived(workers, clients, entries, clock);
+    const restoreClient = new RestoreClient(clients, clock);
+    const archiveProject = new SetProjectArchived(workers, projects, entries, clock);
+    const restoreProject = new RestoreProject(clients, projects, clock);
+    const archiveTask = new SetTaskArchived(workers, tasks, entries, clock);
+    const restoreTask = new RestoreTask(clients, projects, tasks, clock);
+    const startTimer = new StartTimer(
+      workers,
+      clients,
+      projects,
+      tasks,
+      billingTerms,
+      entries,
+      settings,
+      unitOfWork,
+      clock,
+      fixedTimeZone,
+      generatedIds,
+    );
+    const stopTimer = new StopTimer(workers, entries, unitOfWork, clock, fixedTimeZone);
+
+    updateClient.execute({ id: ids.client, name: 'Renamed client', description: 'Updated' });
+    updateProject.execute({ id: ids.project, name: 'Renamed project', description: 'Updated' });
+    updateTask.execute({ id: ids.task, name: 'Renamed task', description: 'Updated' });
+    expect(clients.getById(ids.client)?.name).toBe('Renamed client');
+    expect(projects.getById(ids.project)?.name).toBe('Renamed project');
+    expect(tasks.getById(ids.task)?.name).toBe('Renamed task');
+
+    startTimer.execute({ projectId: ids.project, taskId: ids.task });
+    expect(() => archiveClient.execute({ id: ids.client })).toThrow(/active timer/);
+    expect(() => archiveProject.execute({ id: ids.project })).toThrow(/active timer/);
+    expect(() => archiveTask.execute({ id: ids.task })).toThrow(/active timer/);
+    expect(() => setTaskStatus.execute({ id: ids.task, status: 'completed' })).toThrow(
+      /active timer/,
+    );
+    clock.set('2026-09-15T10:30:00.000Z');
+    stopTimer.execute();
+
+    setTaskStatus.execute({ id: ids.task, status: 'completed' });
+    expect(() => startTimer.execute({ projectId: ids.project, taskId: ids.task })).toThrow(
+      /completed task/,
+    );
+    setTaskStatus.execute({ id: ids.task, status: 'in_progress' });
+    setProjectStatus.execute({ id: ids.project, status: 'completed' });
+    expect(() => startTimer.execute({ projectId: ids.project, taskId: ids.task })).toThrow(
+      /completed project/,
+    );
+    setProjectStatus.execute({ id: ids.project, status: 'in_progress' });
+    startTimer.execute({ projectId: ids.project, taskId: ids.task });
+    clock.set('2026-09-15T11:00:00.000Z');
+    stopTimer.execute();
+
+    archiveTask.execute({ id: ids.task });
+    archiveProject.execute({ id: ids.project });
+    archiveClient.execute({ id: ids.client });
+    expect(() => restoreProject.execute({ id: ids.project })).toThrow(/client first/);
+    expect(() => restoreTask.execute({ id: ids.task })).toThrow(/client first/);
+    restoreClient.execute({ id: ids.client });
+    restoreProject.execute({ id: ids.project });
+    restoreTask.execute({ id: ids.task });
+    expect(tasks.getById(ids.task)?.archivedAt).toBeNull();
     db.close();
   });
 });

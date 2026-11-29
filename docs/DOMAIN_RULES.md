@@ -16,8 +16,8 @@ Project and Task independently use `not_started`, `in_progress`, `completed`.
 
 Creation defaults to `not_started`. First valid tracking moves applicable `not_started` Task/Project to `in_progress`. Completion is always explicit. Tracking completed work requires explicit reopen to `in_progress`.
 
-Allowed transitions are `not_started → in_progress → completed`, with `completed → in_progress`
-for an explicit reopen; skipping directly from `not_started` to `completed` or resetting to
+Allowed transitions are `not_started → in_progress`, `not_started → completed`,
+`in_progress → completed` and `completed → in_progress` for an explicit reopen. Resetting to
 `not_started` is invalid. Completing or archiving an entity with its timer running is rejected.
 Tasks can only be created and tracked under an active Client and Project. A Task is optional on a
 time entry, and every entry always retains its Client and Project references.
