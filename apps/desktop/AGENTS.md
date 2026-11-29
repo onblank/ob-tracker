@@ -71,6 +71,11 @@ paths, validates and previews an archive before confirmation, and delegates pers
 application use case and SQLite adapter. Keep export and import progress states distinct. Local
 settings and favorites are not part of the interchange file.
 
+Packaged builds register `.obtracker` with the operating system. Opening an archive must route it
+through that same validation, preview and confirmation flow whether OB-Tracker is closed, starting,
+or already running. Enforce a single app instance; queue paths received before database setup and
+serialize multiple imports. Never accept filesystem paths from the renderer for this flow.
+
 Closing the main window hides to tray when configured. Explicit Quit exits the process; a persisted active timer remains logically active and is recovered/auto-stopped on next start.
 
 ## Branding assets

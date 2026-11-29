@@ -59,6 +59,7 @@ export const IPC = {
   reportExportCsv: 'report:export-csv',
   desktopPreferencesUpdate: 'desktop-preferences:update',
   timerStateChanged: 'timer:state-changed',
+  portableImportComplete: 'portable:import-complete',
   navigationOpenTimer: 'navigation:open-timer',
   backupList: 'backup:list',
   backupCreate: 'backup:create',
@@ -116,6 +117,7 @@ export interface ObTrackerDesktopApi {
     shortcutError: string | null;
   }>;
   onTimerStateChanged(listener: () => void): () => void;
+  onPortableImportComplete(listener: () => void): () => void;
   onOpenTimer(listener: () => void): () => void;
   getBackups(): Promise<{ backups: BackupSummary[]; reminderDue: boolean }>;
   createBackup(): Promise<BackupSummary>;

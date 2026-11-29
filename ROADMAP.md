@@ -127,8 +127,10 @@ entries or distorted totals.
       install, skips identical IDs, rejects conflicts and records local import history. The UI
       refreshes after a successful import. Automated coverage was added for round trips,
       relational and interval validation, idempotency, worker mismatch, local-state preservation and
-      rollback. Keep open until checks pass and the stacked PRs are integrated and validated on
-      `dev`.
+      rollback. The desktop also registers the `.obtracker` file association and routes OS-opened
+      archives through the same preview and confirmation flow, including cold launch and an existing
+      single app instance. Keep open until checks pass and the stacked PRs are integrated and
+      validated on `dev`.
 
 **Exit:** a worker can recover or move their records explicitly and continue tracking offline.
 

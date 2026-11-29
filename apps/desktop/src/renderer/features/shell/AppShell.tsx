@@ -62,10 +62,22 @@ export function AppShell({ state }: { state: BootstrapState }) {
             setError(reason instanceof Error ? reason.message : 'Unable to refresh timer state.');
         });
     });
+    const removeImportListener = window.obTracker.onPortableImportComplete(() => {
+      window.obTracker
+        .getTrackerState()
+        .then((value) => {
+          if (mounted) setTracker(value);
+        })
+        .catch((reason: unknown) => {
+          if (mounted)
+            setError(reason instanceof Error ? reason.message : 'Unable to refresh imported data.');
+        });
+    });
     const removeOpenTimerListener = window.obTracker.onOpenTimer(() => setActive('Timer'));
     return () => {
       mounted = false;
       removeTimerListener();
+      removeImportListener();
       removeOpenTimerListener();
     };
   }, []);

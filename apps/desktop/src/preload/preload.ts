@@ -38,6 +38,11 @@ const api: ObTrackerDesktopApi = {
     ipcRenderer.on(IPC.timerStateChanged, handler);
     return () => ipcRenderer.removeListener(IPC.timerStateChanged, handler);
   },
+  onPortableImportComplete: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on(IPC.portableImportComplete, handler);
+    return () => ipcRenderer.removeListener(IPC.portableImportComplete, handler);
+  },
   onOpenTimer: (listener) => {
     const handler = () => listener();
     ipcRenderer.on(IPC.navigationOpenTimer, handler);

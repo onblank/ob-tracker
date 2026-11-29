@@ -85,6 +85,10 @@ containers and non-regular entries are rejected. The UI previews the worker and 
 requires confirmation before import. Import is transactional and refreshes the visible tracker
 state after success.
 
+Packaged desktop builds register `.obtracker` as an operating-system file type. Opening an archive
+launches OB-Tracker or focuses the running instance and presents the same validated preview and
+confirmation used by manual import. A cancelled confirmation leaves the database unchanged.
+
 Import history, application settings, favorites, backup files/history and machine-local paths are
 not included in the archive. Import history is stored locally only after a successful transaction.
 
