@@ -1,12 +1,12 @@
 import { useState } from 'react';
 
-export function ExportView() {
-  const [busy, setBusy] = useState(false);
+export function ImportExportView({ onImported }: { onImported: () => Promise<void> }) {
+  const [busyOperation, setBusyOperation] = useState<'export' | 'import' | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function exportData() {
-    setBusy(true);
+    setBusyOperation('export');
     setMessage(null);
     setError(null);
     try {
@@ -15,7 +15,32 @@ export function ExportView() {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not export portable data.');
     } finally {
-      setBusy(false);
+      setBusyOperation(null);
+    }
+  }
+
+  async function importData() {
+    setBusyOperation('import');
+    setMessage(null);
+    setError(null);
+    try {
+      const result = await window.obTracker.importPortableArchive();
+      if (!result) {
+        setMessage('Import cancelled.');
+      } else if (result.alreadyImported) {
+        setMessage(`${result.filename} was already imported; no records changed.`);
+      } else {
+        await onImported();
+        setMessage(
+          `Imported ${result.imported} records and skipped ${result.skipped} identical records from ${result.filename}.`,
+        );
+      }
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : 'Import failed; no records were changed.',
+      );
+    } finally {
+      setBusyOperation(null);
     }
   }
 
@@ -34,8 +59,20 @@ export function ExportView() {
           records or another Worker reject the complete import. Reimporting the same file is safe.
         </p>
         <div className="backup-actions">
-          <button className="primary-button" disabled={busy} onClick={() => void exportData()}>
-            {busy ? 'Exporting…' : 'Export'}
+          <button
+            className="primary-button"
+            disabled={busyOperation !== null}
+            onClick={() => void exportData()}
+          >
+            {busyOperation === 'export' ? 'Exporting…' : 'Export'}
+          </button>
+          <button
+            aria-label="Import .obtracker archive"
+            className="secondary-button"
+            disabled={busyOperation !== null}
+            onClick={() => void importData()}
+          >
+            {busyOperation === 'import' ? 'Importing…' : 'Import'}
           </button>
         </div>
       </section>

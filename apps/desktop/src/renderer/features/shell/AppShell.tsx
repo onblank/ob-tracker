@@ -5,7 +5,7 @@ import obTrackerLogo from '../../assets/brand/ob-tracker-logo.svg';
 import poweredByOnBlank from '../../assets/brand/powered-by-onblank.svg';
 import { ReportsView } from '../reports/ReportsView';
 import { BackupsView } from '../backups/BackupsView';
-import { ExportView } from '../export/ExportView';
+import { ImportExportView } from '../import-export/ImportExportView';
 import { SettingsView } from '../settings/SettingsView';
 import {
   ClientsView,
@@ -26,7 +26,7 @@ const NAVIGATION = [
   'Tasks',
   'Billing',
   'Reports',
-  'Export',
+  'Import / Export',
   'Backups',
   'Settings',
   'About',
@@ -163,7 +163,14 @@ export function AppShell({ state }: { state: BootstrapState }) {
       );
     if (active === 'Backups')
       return <BackupsView settings={preferences} onSettings={setPreferences} />;
-    if (active === 'Export') return <ExportView />;
+    if (active === 'Import / Export')
+      return (
+        <ImportExportView
+          onImported={async () => {
+            setTracker(await window.obTracker.getTrackerState());
+          }}
+        />
+      );
     if (active === 'Settings')
       return (
         <SettingsView
