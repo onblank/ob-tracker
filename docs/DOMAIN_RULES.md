@@ -64,6 +64,13 @@ raw duration, rounded duration and calculated hourly amount using the entry's ex
 never resolve current Client/Project terms again during a correction. Hierarchy and source are not
 editable.
 
+## Daily history
+
+Entries are grouped by the local calendar date of `started_at`; a session crossing midnight remains
+in its start date and its full duration is shown there. Daily totals distinguish factual raw duration
+from rounded billing duration. Local day boundaries use the configured IANA time zone, including
+daylight-saving transitions.
+
 ## Auto-stop and recovery
 
 Default 24h. The active timer is persisted immediately. On app/PC restart, elapsed time is evaluated from persisted timestamps. If limit was exceeded, close at exactly `started_at + limit`, not restart time.

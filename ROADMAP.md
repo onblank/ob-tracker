@@ -1,6 +1,6 @@
 # OB-Tracker — Development Roadmap
 
-**Baseline:** `5b22dbb` on `dev`. **Next:** 2.3, daily history.
+**Baseline:** `5b22dbb` on `dev`. **Next:** 3.1, Client/Project/Task lifecycle.
 
 ## Objective
 
@@ -22,7 +22,7 @@ product boundary.
 | Phase | Outcome                    | Status                                       |
 | ----- | -------------------------- | -------------------------------------------- |
 | 1     | First tracked session      | Verified                                     |
-| 2     | Reliable daily tracking    | Open                                         |
+| 2     | Reliable daily tracking    | Complete                                     |
 | 3     | Work organization          | Open                                         |
 | 4     | Billing and reporting      | Open                                         |
 | 5     | Resilience and portability | Open                                         |
@@ -49,8 +49,11 @@ billing and rounding snapshots.
       monitor compares wall and monotonic clocks and closes clock-drifted timers at the last trusted
       time. SQLite integration tests cover switching, restart recovery and clock drift; `pnpm check`
       passes.
-- [ ] **2.3 — Daily history.** Navigate dates and verify displayed entries and totals for local
-      day boundaries and rounding. Exercise empty/error states and refresh after changes.
+- [x] **2.3 — Daily history.** Navigate local calendar dates with bounded future navigation; group
+      complete entries by their local start date. Show raw and rounded durations with work-type
+      totals, correctly calculate IANA-zone day boundaries across DST, provide empty/error/retry
+      states, and refresh after create/edit. SQLite integration tests cover local-midnight and DST
+      boundaries plus raw/rounded totals; `pnpm check` passes.
 
 **Exit:** a worker can reconcile a day's manual and timed work after a restart without overlapping
 entries or distorted totals.

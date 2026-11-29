@@ -8,6 +8,7 @@ import {
   CreateClient,
   CreateProject,
   GetBootstrapState,
+  GetDailyHistory,
   GetTrackerState,
   EditTimeEntry,
   MonitorActiveTimer,
@@ -153,6 +154,7 @@ async function start(): Promise<void> {
   const getBootstrapState = new GetBootstrapState(workers, settings);
   const completeOnboarding = new CompleteOnboarding(workers, settings, unitOfWork, clock, ids);
   const getTrackerState = new GetTrackerState(workers, clients, projects, entries, clock);
+  const getDailyHistory = new GetDailyHistory(workers, entries, timeZone);
   const createClient = new CreateClient(clients, billingTerms, settings, unitOfWork, clock, ids);
   const createProject = new CreateProject(clients, projects, clock, ids);
   const startTimer = new StartTimer(
@@ -204,6 +206,9 @@ async function start(): Promise<void> {
     completeOnboarding.execute(input as CompleteOnboardingInput),
   );
   ipcMain.handle(IPC.trackerGet, () => getTrackerState.execute());
+  ipcMain.handle(IPC.historyGetDay, (_event, date: unknown) =>
+    getDailyHistory.execute(date as string),
+  );
   ipcMain.handle(IPC.clientCreate, (_event, input: unknown) => {
     createClient.execute(input as CreateClientInput);
     return getTrackerState.execute();

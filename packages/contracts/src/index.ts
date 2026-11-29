@@ -144,7 +144,11 @@ export interface TimeEntryRepository {
   updateClosed(input: UpdateClosedTimeEntryInput): void;
   hasOverlap(workerId: string, startedAt: string, endedAt: string, excludeId?: string): boolean;
   listSince(workerId: string, since: string): TimeEntryListItem[];
-  listRecent(workerId: string, limit: number): TimeEntryListItem[];
+  listStartedBetween(
+    workerId: string,
+    startInclusive: string,
+    endExclusive: string,
+  ): TimeEntryListItem[];
 }
 export interface SettingsRepository {
   get(): AppSettings;

@@ -6,6 +6,8 @@ import type {
   StartTimerInput,
   ManualTimeEntryInput,
   EditTimeEntryInput,
+  DailyHistory,
+  GetDailyHistoryInput,
   TrackerState,
 } from '@obt/application';
 
@@ -20,6 +22,7 @@ export const IPC = {
   timerStop: 'timer:stop',
   timeEntryCreate: 'time-entry:create',
   timeEntryEdit: 'time-entry:edit',
+  historyGetDay: 'history:get-day',
   windowHide: 'window:hide',
 } as const;
 
@@ -34,5 +37,6 @@ export interface ObTrackerDesktopApi {
   stopTimer(): Promise<TrackerState>;
   createManualTimeEntry(input: ManualTimeEntryInput): Promise<TrackerState>;
   editTimeEntry(input: EditTimeEntryInput): Promise<TrackerState>;
+  getDailyHistory(date: GetDailyHistoryInput): Promise<DailyHistory>;
   hideWindow(): Promise<void>;
 }

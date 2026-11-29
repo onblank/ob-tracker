@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { TrackerState } from '@obt/application';
+import type { DailyHistory, TrackerState } from '@obt/application';
 
 export function formatDuration(totalSeconds: number): string {
   const safeSeconds = Math.max(0, Math.floor(totalSeconds));
@@ -411,6 +411,16 @@ function toLocalDateTimeValue(value: string | Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
+function localDateString(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function shiftCalendarDate(date: string, days: number): string {
+  const [year, month, day] = date.split('-').map(Number);
+  return localDateString(new Date(year!, month! - 1, day! + days, 12));
+}
+
 export function TimeEntriesView({
   tracker,
   busy,
@@ -424,10 +434,16 @@ export function TimeEntriesView({
     startedAt: string;
     endedAt: string;
     note: string;
-  }): Promise<void>;
-  onEdit(input: { id: string; startedAt: string; endedAt: string; note: string }): Promise<void>;
+  }): Promise<boolean>;
+  onEdit(input: { id: string; startedAt: string; endedAt: string; note: string }): Promise<boolean>;
 }) {
   const now = useMemo(() => new Date(), []);
+  const today = localDateString(new Date());
+  const [selectedDate, setSelectedDate] = useState(today);
+  const [history, setHistory] = useState<DailyHistory | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [projectId, setProjectId] = useState(tracker.projects[0]?.id ?? '');
   const [startedAt, setStartedAt] = useState(() =>
     toLocalDateTimeValue(new Date(now.getTime() - 60 * 60 * 1000)),
@@ -436,7 +452,42 @@ export function TimeEntriesView({
   const [note, setNote] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  function startEdit(entry: TrackerState['recentEntries'][number]) {
+  useEffect(() => {
+    let current = true;
+    setHistoryLoading(true);
+    setHistory(null);
+    setHistoryError(null);
+    window.obTracker
+      .getDailyHistory(selectedDate)
+      .then((result) => {
+        if (current) setHistory(result);
+      })
+      .catch((reason: unknown) => {
+        if (current) {
+          setHistory(null);
+          setHistoryError(reason instanceof Error ? reason.message : 'Unable to load this day.');
+        }
+      })
+      .finally(() => {
+        if (current) setHistoryLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [selectedDate, refreshKey]);
+
+  useEffect(() => {
+    if (editingId) return;
+    if (selectedDate === today) {
+      setStartedAt(toLocalDateTimeValue(new Date(now.getTime() - 60 * 60 * 1000)));
+      setEndedAt(toLocalDateTimeValue(now));
+    } else {
+      setStartedAt(`${selectedDate}T09:00:00`);
+      setEndedAt(`${selectedDate}T10:00:00`);
+    }
+  }, [editingId, now, selectedDate, today]);
+
+  function startEdit(entry: NonNullable<DailyHistory>['entries'][number]) {
     setEditingId(entry.id);
     setProjectId(entry.projectId);
     setStartedAt(toLocalDateTimeValue(entry.startedAt));
@@ -453,32 +504,124 @@ export function TimeEntriesView({
       note,
     };
     if (editingId) {
-      await onEdit({ id: editingId, ...values });
+      const saved = await onEdit({ id: editingId, ...values });
+      if (!saved) return;
       setEditingId(null);
+      const editedDate = localDateString(new Date(values.startedAt));
+      if (editedDate === selectedDate) setRefreshKey((value) => value + 1);
+      else setSelectedDate(editedDate);
     } else {
-      await onCreate({ projectId, ...values });
+      const saved = await onCreate({ projectId, ...values });
+      if (!saved) return;
+      setRefreshKey((value) => value + 1);
     }
     setNote('');
   }
+
+  function navigateTo(date: string) {
+    setEditingId(null);
+    setSelectedDate(date);
+  }
+
+  const dateTitle = new Date(`${selectedDate}T12:00:00`).toLocaleDateString(undefined, {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
 
   return (
     <div className="split-view time-entry-view">
       <section className="data-card">
         <div className="section-heading">
           <div>
-            <span className="eyebrow">RECENT</span>
-            <h2>Time entries</h2>
+            <span className="eyebrow">DAILY HISTORY</span>
+            <h2>{dateTitle}</h2>
           </div>
-          <strong>{formatDuration(tracker.todayTotals.trackedSeconds)} today</strong>
         </div>
-        {tracker.recentEntries.length === 0 ? (
-          <EmptyState
-            title="No time entries yet"
-            text="Completed timer sessions and manual entries will appear here."
+        <div className="history-navigation">
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={() => navigateTo(shiftCalendarDate(selectedDate, -1))}
+            aria-label="Previous day"
+          >
+            ←
+          </button>
+          <input
+            aria-label="Select history date"
+            type="date"
+            max={today}
+            value={selectedDate}
+            onChange={(event) => event.target.value && navigateTo(event.target.value)}
           />
-        ) : (
+          <button
+            className="secondary-button"
+            type="button"
+            disabled={selectedDate >= today}
+            onClick={() => navigateTo(shiftCalendarDate(selectedDate, 1))}
+            aria-label="Next day"
+          >
+            →
+          </button>
+          {selectedDate !== today && (
+            <button className="text-button" type="button" onClick={() => navigateTo(today)}>
+              Today
+            </button>
+          )}
+        </div>
+        <p className="history-hint">
+          Entries are grouped by their local start date; a session crossing midnight stays with its
+          start day.
+        </p>
+        {history?.totals && (
+          <div className="kpi-grid history-kpis">
+            <article className="kpi-card">
+              <span>Tracked</span>
+              <strong>{formatDuration(history.totals.trackedSeconds)}</strong>
+            </article>
+            <article className="kpi-card">
+              <span>Rounded</span>
+              <strong>{formatDuration(history.totals.roundedSeconds)}</strong>
+            </article>
+            <article className="kpi-card">
+              <span>Billable</span>
+              <strong>{formatDuration(history.totals.billableSeconds)}</strong>
+            </article>
+            <article className="kpi-card">
+              <span>Non-billable</span>
+              <strong>{formatDuration(history.totals.nonBillableSeconds)}</strong>
+            </article>
+            <article className="kpi-card">
+              <span>Learning</span>
+              <strong>{formatDuration(history.totals.learningSeconds)}</strong>
+            </article>
+          </div>
+        )}
+        {historyError && (
+          <div className="history-error">
+            <p className="form-error" role="alert">
+              {historyError}
+            </p>
+            <button
+              className="text-button"
+              type="button"
+              onClick={() => setRefreshKey((value) => value + 1)}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {historyLoading ? (
+          <EmptyState title="Loading history" text="Reading this date from the local database…" />
+        ) : historyError ? null : history?.entries.length === 0 ? (
+          <EmptyState
+            title="No time recorded on this date"
+            text="Choose another day or add a manual entry."
+          />
+        ) : history ? (
           <div className="entry-list">
-            {tracker.recentEntries.map((entry) => (
+            {history.entries.map((entry) => (
               <article className="entry-row" key={entry.id}>
                 <div>
                   <strong>{entry.projectName}</strong>
@@ -493,6 +636,7 @@ export function TimeEntriesView({
                 </div>
                 <div className="entry-meta">
                   <strong>{formatDuration(entry.rawDurationSeconds ?? 0)}</strong>
+                  <span>Rounded {formatDuration(entry.roundedDurationSeconds ?? 0)}</span>
                   <button className="text-button" type="button" onClick={() => startEdit(entry)}>
                     Edit
                   </button>
@@ -500,10 +644,7 @@ export function TimeEntriesView({
               </article>
             ))}
           </div>
-        )}
-        {tracker.recentEntries.length === 100 && (
-          <p className="entry-source">Showing the latest 100 entries.</p>
-        )}
+        ) : null}
       </section>
       <form className="side-form manual-entry-form" onSubmit={(event) => void submit(event)}>
         <span className="eyebrow">{editingId ? 'CORRECTION' : 'MANUAL ENTRY'}</span>

@@ -540,16 +540,20 @@ export class SqliteTimeEntryRepository implements TimeEntryRepository {
     return rows.map(mapTimeEntry);
   }
 
-  public listRecent(workerId: string, limit: number): TimeEntryListItem[] {
-    const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+  public listStartedBetween(
+    workerId: string,
+    startInclusive: string,
+    endExclusive: string,
+  ): TimeEntryListItem[] {
     const rows = this.db
       .prepare(
         `${TIME_ENTRY_SELECT}
       WHERE e.worker_id = ? AND e.ended_at IS NOT NULL
-      ORDER BY e.started_at DESC LIMIT ?
+        AND e.started_at >= ? AND e.started_at < ?
+      ORDER BY e.started_at DESC
     `,
       )
-      .all(workerId, safeLimit) as TimeEntryRow[];
+      .all(workerId, startInclusive, endExclusive) as TimeEntryRow[];
     return rows.map(mapTimeEntry);
   }
 }

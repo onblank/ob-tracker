@@ -53,12 +53,25 @@ const editTimeEntrySchema = z.object({
   endedAt: z.string().datetime({ offset: true }),
   note: z.string().trim().max(2_000).default(''),
 });
+const localDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((value) => {
+    const [year, month, day] = value.split('-').map(Number);
+    const parsed = new Date(Date.UTC(year!, month! - 1, day!));
+    return (
+      parsed.getUTCFullYear() === year &&
+      parsed.getUTCMonth() === month! - 1 &&
+      parsed.getUTCDate() === day
+    );
+  }, 'Choose a valid calendar date.');
 
 export type CreateClientInput = z.input<typeof createClientSchema>;
 export type CreateProjectInput = z.input<typeof createProjectSchema>;
 export type StartTimerInput = z.input<typeof startTimerSchema>;
 export type ManualTimeEntryInput = z.input<typeof manualTimeEntrySchema>;
 export type EditTimeEntryInput = z.input<typeof editTimeEntrySchema>;
+export type GetDailyHistoryInput = z.input<typeof localDateSchema>;
 
 export interface TodayTotals {
   readonly trackedSeconds: number;
@@ -72,8 +85,13 @@ export interface TrackerState {
   readonly projects: Project[];
   readonly activeEntry: TimeEntryListItem | null;
   readonly todayEntries: TimeEntryListItem[];
-  readonly recentEntries: TimeEntryListItem[];
   readonly todayTotals: TodayTotals;
+}
+
+export interface DailyHistory {
+  readonly date: string;
+  readonly entries: TimeEntryListItem[];
+  readonly totals: TodayTotals & { readonly roundedSeconds: number };
 }
 
 function localStartOfDay(date: Date): string {
@@ -147,9 +165,53 @@ export class GetTrackerState {
       projects: this.projects.listActive(),
       activeEntry: this.entries.getActive(worker.id),
       todayEntries,
-      recentEntries: this.entries.listRecent(worker.id, 100),
       todayTotals: calculateTodayTotals(todayEntries),
     };
+  }
+}
+
+function addCalendarDays(date: string, days: number): string {
+  const [year, month, day] = date.split('-').map(Number);
+  const next = new Date(Date.UTC(year!, month! - 1, day! + days));
+  return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-${String(next.getUTCDate()).padStart(2, '0')}`;
+}
+
+function instantForLocalMidnight(date: string, timeZone: string): Date {
+  const [year, month, day] = date.split('-').map(Number);
+  const wallClockUtc = Date.UTC(year!, month! - 1, day!);
+  let instantMs = wallClockUtc;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const next = wallClockUtc - offsetAt(new Date(instantMs), timeZone) * 60_000;
+    if (next === instantMs) break;
+    instantMs = next;
+  }
+  return new Date(instantMs);
+}
+
+function calculateDailyTotals(entries: TimeEntryListItem[]): DailyHistory['totals'] {
+  const totals = calculateTodayTotals(entries);
+  return {
+    ...totals,
+    roundedSeconds: entries.reduce((sum, entry) => sum + (entry.roundedDurationSeconds ?? 0), 0),
+  };
+}
+
+export class GetDailyHistory {
+  public constructor(
+    private readonly workers: WorkerRepository,
+    private readonly entries: TimeEntryRepository,
+    private readonly timeZone: TimeZoneProvider,
+  ) {}
+
+  public execute(rawInput: GetDailyHistoryInput): DailyHistory {
+    const date = localDateSchema.parse(rawInput);
+    const worker = this.workers.getLocal();
+    if (!worker) throw new Error('Complete onboarding before viewing time history.');
+    const zone = this.timeZone.current().timeZone;
+    const startInclusive = instantForLocalMidnight(date, zone).toISOString();
+    const endExclusive = instantForLocalMidnight(addCalendarDays(date, 1), zone).toISOString();
+    const entries = this.entries.listStartedBetween(worker.id, startInclusive, endExclusive);
+    return { date, entries, totals: calculateDailyTotals(entries) };
   }
 }
 

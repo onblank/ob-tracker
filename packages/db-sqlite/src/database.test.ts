@@ -7,6 +7,7 @@ import {
   CreateManualTimeEntry,
   CreateProject,
   GetTrackerState,
+  GetDailyHistory,
   EditTimeEntry,
   MonitorActiveTimer,
   StartTimer,
@@ -367,7 +368,7 @@ describe('manual time entries and corrections', () => {
     expect(created.source).toBe('manual');
     expect(created.rawDurationSeconds).toBe(3600);
     expect(projects.getById(project.id)?.status).toBe('in_progress');
-    expect(entries.listRecent(ids.worker, 100)).toHaveLength(1);
+    expect(entries.getById(ids.worker, created.id)).not.toBeNull();
 
     expect(() =>
       createManual.execute({
@@ -509,6 +510,116 @@ describe('timer switching and lifecycle recovery', () => {
     const autoStopped = entries.getById(ids.worker, recoveredStart.id);
     expect(autoStopped?.stopReason).toBe('auto_stop');
     expect(autoStopped?.endedAt).toBe('2026-09-16T11:01:30.000Z');
+    db.close();
+  });
+});
+
+describe('daily history', () => {
+  it('uses local calendar boundaries, start-date attribution and raw versus rounded totals', () => {
+    const db = makeDb();
+    const createdAt = '2026-09-14T08:00:00.000Z';
+    db.prepare('INSERT INTO workers VALUES (?, ?, ?, ?, ?)').run(
+      ids.worker,
+      'Worker',
+      null,
+      createdAt,
+      createdAt,
+    );
+    const workers = new SqliteWorkerRepository(db);
+    const clients = new SqliteClientRepository(db);
+    const projects = new SqliteProjectRepository(db);
+    const billingTerms = new SqliteBillingTermRepository(db);
+    const entries = new SqliteTimeEntryRepository(db);
+    const settings = new SqliteSettingsRepository(db);
+    const unitOfWork = new SqliteUnitOfWork(db);
+    settings.update({ ...settings.get(), roundingMode: 'up', roundingIncrementMinutes: 30 });
+    const clock = new MutableClock(new Date('2026-09-15T12:00:00.000Z'));
+    const generatedIds = new SequenceIds();
+    const client = new CreateClient(
+      clients,
+      billingTerms,
+      settings,
+      unitOfWork,
+      clock,
+      generatedIds,
+    ).execute({ name: 'History client' });
+    const project = new CreateProject(clients, projects, clock, generatedIds).execute({
+      clientId: client.id,
+      name: 'History project',
+    });
+    const createManual = new CreateManualTimeEntry(
+      workers,
+      clients,
+      projects,
+      billingTerms,
+      entries,
+      settings,
+      unitOfWork,
+      clock,
+      fixedTimeZone,
+      generatedIds,
+    );
+    createManual.execute({
+      projectId: project.id,
+      startedAt: '2026-09-14T21:30:00.000Z',
+      endedAt: '2026-09-14T22:30:00.000Z',
+      note: 'Crosses local midnight',
+    });
+    createManual.execute({
+      projectId: project.id,
+      startedAt: '2026-09-14T22:30:00.000Z',
+      endedAt: '2026-09-14T23:35:00.000Z',
+      note: 'Next local day',
+    });
+
+    const history = new GetDailyHistory(workers, entries, fixedTimeZone);
+    const firstDay = history.execute('2026-09-14');
+    expect(firstDay.entries).toHaveLength(1);
+    expect(firstDay.entries[0]?.note).toBe('Crosses local midnight');
+    expect(history.execute('2026-09-15').entries).toHaveLength(1);
+    expect(history.execute('2026-09-15').totals).toEqual({
+      trackedSeconds: 3900,
+      billableSeconds: 3900,
+      nonBillableSeconds: 0,
+      learningSeconds: 0,
+      roundedSeconds: 5400,
+    });
+
+    createManual.execute({
+      projectId: project.id,
+      startedAt: '2026-03-28T22:30:00.000Z',
+      endedAt: '2026-03-28T23:30:00.000Z',
+      note: 'Before DST local day',
+    });
+    createManual.execute({
+      projectId: project.id,
+      startedAt: '2026-03-28T23:30:00.000Z',
+      endedAt: '2026-03-29T00:30:00.000Z',
+      note: 'DST local day start',
+    });
+    createManual.execute({
+      projectId: project.id,
+      startedAt: '2026-03-29T21:30:00.000Z',
+      endedAt: '2026-03-29T21:59:59.000Z',
+      note: 'DST local day end',
+    });
+    createManual.execute({
+      projectId: project.id,
+      startedAt: '2026-03-29T22:00:00.000Z',
+      endedAt: '2026-03-29T22:30:00.000Z',
+      note: 'At next local day boundary',
+    });
+    expect(history.execute('2026-03-28').entries.map((entry) => entry.note)).toEqual([
+      'Before DST local day',
+    ]);
+    expect(history.execute('2026-03-29').entries.map((entry) => entry.note)).toEqual([
+      'DST local day end',
+      'DST local day start',
+    ]);
+    expect(history.execute('2026-03-30').entries.map((entry) => entry.note)).toEqual([
+      'At next local day boundary',
+    ]);
+    expect(() => history.execute('2026-02-30')).toThrow(/valid calendar date/);
     db.close();
   });
 });

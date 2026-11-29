@@ -39,13 +39,15 @@ export function AppShell({ state }: { state: BootstrapState }) {
       });
   }, []);
 
-  async function mutate(operation: () => Promise<TrackerState>): Promise<void> {
+  async function mutate(operation: () => Promise<TrackerState>): Promise<boolean> {
     setBusy(true);
     setError(null);
     try {
       setTracker(await operation());
+      return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to update local tracker data.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -66,7 +68,9 @@ export function AppShell({ state }: { state: BootstrapState }) {
         <ClientsView
           tracker={tracker}
           busy={busy}
-          onCreate={(input) => mutate(() => window.obTracker.createClient(input))}
+          onCreate={async (input) => {
+            await mutate(() => window.obTracker.createClient(input));
+          }}
         />
       );
     if (active === 'Projects')
@@ -74,7 +78,9 @@ export function AppShell({ state }: { state: BootstrapState }) {
         <ProjectsView
           tracker={tracker}
           busy={busy}
-          onCreate={(input) => mutate(() => window.obTracker.createProject(input))}
+          onCreate={async (input) => {
+            await mutate(() => window.obTracker.createProject(input));
+          }}
         />
       );
     if (active === 'Timer')
@@ -82,9 +88,15 @@ export function AppShell({ state }: { state: BootstrapState }) {
         <TimerView
           tracker={tracker}
           busy={busy}
-          onStart={(input) => mutate(() => window.obTracker.startTimer(input))}
-          onSwitch={(input) => mutate(() => window.obTracker.switchTimer(input))}
-          onStop={() => mutate(() => window.obTracker.stopTimer())}
+          onStart={async (input) => {
+            await mutate(() => window.obTracker.startTimer(input));
+          }}
+          onSwitch={async (input) => {
+            await mutate(() => window.obTracker.switchTimer(input));
+          }}
+          onStop={async () => {
+            await mutate(() => window.obTracker.stopTimer());
+          }}
           onOpenProjects={() => setActive('Projects')}
         />
       );
