@@ -15,6 +15,7 @@ import type {
   TimeEntry,
   TimeEntryListItem,
   TimeEntryRepository,
+  UpdateClosedTimeEntryInput,
   UnitOfWork,
   Worker,
   WorkerRepository,
@@ -355,6 +356,7 @@ type TimeEntryRow = {
   ended_timezone: string | null;
   ended_utc_offset_minutes: number | null;
   note: string;
+  source: TimeEntry['source'];
   stop_reason: TimeEntry['stopReason'];
   work_type_snapshot: TimeEntry['workTypeSnapshot'];
   billing_model_snapshot: TimeEntry['billingModelSnapshot'];
@@ -375,7 +377,7 @@ type TimeEntryRow = {
 const TIME_ENTRY_SELECT = `
   SELECT e.id, e.worker_id, e.client_id, e.project_id, e.task_id,
          e.started_at, e.ended_at, e.started_timezone, e.started_utc_offset_minutes,
-         e.ended_timezone, e.ended_utc_offset_minutes, e.note, e.stop_reason,
+         e.ended_timezone, e.ended_utc_offset_minutes, e.note, e.source, e.stop_reason,
          e.work_type_snapshot, e.billing_model_snapshot, e.billing_term_id_snapshot,
          e.hourly_rate_minor_snapshot, e.currency_code_snapshot, e.rounding_mode_snapshot,
          e.rounding_increment_minutes_snapshot, e.raw_duration_seconds,
@@ -400,6 +402,7 @@ function mapTimeEntry(row: TimeEntryRow): TimeEntryListItem {
     endedTimezone: row.ended_timezone,
     endedUtcOffsetMinutes: row.ended_utc_offset_minutes,
     note: row.note,
+    source: row.source,
     stopReason: row.stop_reason,
     workTypeSnapshot: row.work_type_snapshot,
     billingModelSnapshot: row.billing_model_snapshot,
@@ -432,6 +435,13 @@ export class SqliteTimeEntryRepository implements TimeEntryRepository {
     return row ? mapTimeEntry(row) : null;
   }
 
+  public getById(workerId: string, id: string): TimeEntryListItem | null {
+    const row = this.db
+      .prepare(`${TIME_ENTRY_SELECT} WHERE e.worker_id = ? AND e.id = ? LIMIT 1`)
+      .get(workerId, id) as TimeEntryRow | undefined;
+    return row ? mapTimeEntry(row) : null;
+  }
+
   public create(entry: TimeEntry): void {
     this.db
       .prepare(
@@ -446,7 +456,7 @@ export class SqliteTimeEntryRepository implements TimeEntryRepository {
       ) VALUES (
         @id, @workerId, @clientId, @projectId, @taskId, @startedAt, @endedAt,
         @startedTimezone, @startedUtcOffsetMinutes, @endedTimezone, @endedUtcOffsetMinutes,
-        @note, 'timer', @stopReason, @workTypeSnapshot, @billingModelSnapshot,
+        @note, @source, @stopReason, @workTypeSnapshot, @billingModelSnapshot,
         @billingTermIdSnapshot, @hourlyRateMinorSnapshot, @currencyCodeSnapshot,
         @roundingModeSnapshot, @roundingIncrementMinutesSnapshot, @rawDurationSeconds,
         @roundedDurationSeconds, @calculatedAmountMinor, @createdAt, @updatedAt
@@ -476,6 +486,48 @@ export class SqliteTimeEntryRepository implements TimeEntryRepository {
     if (result.changes !== 1) throw new Error('Active time entry could not be closed.');
   }
 
+  public updateClosed(input: UpdateClosedTimeEntryInput): void {
+    const result = this.db
+      .prepare(
+        `
+      UPDATE time_entries SET
+        started_at = @startedAt,
+        ended_at = @endedAt,
+        started_timezone = @startedTimezone,
+        started_utc_offset_minutes = @startedUtcOffsetMinutes,
+        ended_timezone = @endedTimezone,
+        ended_utc_offset_minutes = @endedUtcOffsetMinutes,
+        note = @note,
+        raw_duration_seconds = @rawDurationSeconds,
+        rounded_duration_seconds = @roundedDurationSeconds,
+        calculated_amount_minor = @calculatedAmountMinor,
+        updated_at = @updatedAt
+      WHERE id = @id AND ended_at IS NOT NULL
+    `,
+      )
+      .run(input);
+    if (result.changes !== 1) throw new Error('Completed time entry could not be updated.');
+  }
+
+  public hasOverlap(
+    workerId: string,
+    startedAt: string,
+    endedAt: string,
+    excludeId?: string,
+  ): boolean {
+    const row = this.db
+      .prepare(
+        `
+      SELECT 1 AS overlap FROM time_entries
+      WHERE worker_id = ? AND id <> COALESCE(?, '')
+        AND started_at < ? AND COALESCE(ended_at, '9999-12-31T23:59:59.999Z') > ?
+      LIMIT 1
+    `,
+      )
+      .get(workerId, excludeId ?? null, endedAt, startedAt);
+    return row !== undefined;
+  }
+
   public listSince(workerId: string, since: string): TimeEntryListItem[] {
     const rows = this.db
       .prepare(
@@ -485,6 +537,19 @@ export class SqliteTimeEntryRepository implements TimeEntryRepository {
     `,
       )
       .all(workerId, since) as TimeEntryRow[];
+    return rows.map(mapTimeEntry);
+  }
+
+  public listRecent(workerId: string, limit: number): TimeEntryListItem[] {
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+    const rows = this.db
+      .prepare(
+        `${TIME_ENTRY_SELECT}
+      WHERE e.worker_id = ? AND e.ended_at IS NOT NULL
+      ORDER BY e.started_at DESC LIMIT ?
+    `,
+      )
+      .all(workerId, safeLimit) as TimeEntryRow[];
     return rows.map(mapTimeEntry);
   }
 }

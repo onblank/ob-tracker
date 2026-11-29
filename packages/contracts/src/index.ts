@@ -67,6 +67,7 @@ export interface TimeEntry {
   readonly endedTimezone: string | null;
   readonly endedUtcOffsetMinutes: number | null;
   readonly note: string;
+  readonly source: 'timer' | 'manual';
   readonly stopReason:
     'manual' | 'switch_task' | 'auto_stop' | 'clock_change' | 'idle_split' | 'recovery' | null;
   readonly workTypeSnapshot: WorkType;
@@ -100,6 +101,21 @@ export interface CloseTimeEntryInput {
   readonly updatedAt: string;
 }
 
+export interface UpdateClosedTimeEntryInput {
+  readonly id: string;
+  readonly startedAt: string;
+  readonly endedAt: string;
+  readonly startedTimezone: string;
+  readonly startedUtcOffsetMinutes: number;
+  readonly endedTimezone: string;
+  readonly endedUtcOffsetMinutes: number;
+  readonly note: string;
+  readonly rawDurationSeconds: number;
+  readonly roundedDurationSeconds: number;
+  readonly calculatedAmountMinor: number;
+  readonly updatedAt: string;
+}
+
 export interface WorkerRepository {
   getLocal(): Worker | null;
   create(input: Worker): void;
@@ -122,9 +138,13 @@ export interface BillingTermRepository {
 }
 export interface TimeEntryRepository {
   getActive(workerId: string): TimeEntryListItem | null;
+  getById(workerId: string, id: string): TimeEntryListItem | null;
   create(input: TimeEntry): void;
   close(input: CloseTimeEntryInput): void;
+  updateClosed(input: UpdateClosedTimeEntryInput): void;
+  hasOverlap(workerId: string, startedAt: string, endedAt: string, excludeId?: string): boolean;
   listSince(workerId: string, since: string): TimeEntryListItem[];
+  listRecent(workerId: string, limit: number): TimeEntryListItem[];
 }
 export interface SettingsRepository {
   get(): AppSettings;

@@ -10,6 +10,8 @@ const api: ObTrackerDesktopApi = {
   createProject: (input) => ipcRenderer.invoke(IPC.projectCreate, input),
   startTimer: (input) => ipcRenderer.invoke(IPC.timerStart, input),
   stopTimer: () => ipcRenderer.invoke(IPC.timerStop),
+  createManualTimeEntry: (input) => ipcRenderer.invoke(IPC.timeEntryCreate, input),
+  editTimeEntry: (input) => ipcRenderer.invoke(IPC.timeEntryEdit, input),
   hideWindow: () => ipcRenderer.invoke(IPC.windowHide),
 };
 

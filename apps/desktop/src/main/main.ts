@@ -4,10 +4,12 @@ import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import {
   CompleteOnboarding,
+  CreateManualTimeEntry,
   CreateClient,
   CreateProject,
   GetBootstrapState,
   GetTrackerState,
+  EditTimeEntry,
   StartTimer,
   StopTimer,
 } from '@obt/application';
@@ -16,6 +18,8 @@ import type {
   CreateClientInput,
   CreateProjectInput,
   StartTimerInput,
+  ManualTimeEntryInput,
+  EditTimeEntryInput,
 } from '@obt/application';
 import type { Clock, IdGenerator, TimeZoneProvider } from '@obt/contracts';
 import {
@@ -162,6 +166,19 @@ async function start(): Promise<void> {
     ids,
   );
   const stopTimer = new StopTimer(workers, entries, unitOfWork, clock, timeZone);
+  const createManualTimeEntry = new CreateManualTimeEntry(
+    workers,
+    clients,
+    projects,
+    billingTerms,
+    entries,
+    settings,
+    unitOfWork,
+    clock,
+    timeZone,
+    ids,
+  );
+  const editTimeEntry = new EditTimeEntry(workers, entries, settings, unitOfWork, clock, timeZone);
 
   ipcMain.handle(IPC.bootstrapGet, () => getBootstrapState.execute());
   ipcMain.handle(IPC.onboardingComplete, (_event, input: unknown) =>
@@ -182,6 +199,14 @@ async function start(): Promise<void> {
   });
   ipcMain.handle(IPC.timerStop, () => {
     stopTimer.execute();
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.timeEntryCreate, (_event, input: unknown) => {
+    createManualTimeEntry.execute(input as ManualTimeEntryInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.timeEntryEdit, (_event, input: unknown) => {
+    editTimeEntry.execute(input as EditTimeEntryInput);
     return getTrackerState.execute();
   });
   ipcMain.handle(IPC.windowHide, () => mainWindow?.hide());

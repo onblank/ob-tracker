@@ -366,18 +366,177 @@ export function TimerView({
   );
 }
 
-export function TimeEntriesView({ tracker }: { tracker: TrackerState }) {
+function toLocalDateTimeValue(value: string | Date): string {
+  const date = value instanceof Date ? value : new Date(value);
+  const pad = (part: number) => String(part).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+export function TimeEntriesView({
+  tracker,
+  busy,
+  onCreate,
+  onEdit,
+}: {
+  tracker: TrackerState;
+  busy: boolean;
+  onCreate(input: {
+    projectId: string;
+    startedAt: string;
+    endedAt: string;
+    note: string;
+  }): Promise<void>;
+  onEdit(input: { id: string; startedAt: string; endedAt: string; note: string }): Promise<void>;
+}) {
+  const now = useMemo(() => new Date(), []);
+  const [projectId, setProjectId] = useState(tracker.projects[0]?.id ?? '');
+  const [startedAt, setStartedAt] = useState(() =>
+    toLocalDateTimeValue(new Date(now.getTime() - 60 * 60 * 1000)),
+  );
+  const [endedAt, setEndedAt] = useState(() => toLocalDateTimeValue(now));
+  const [note, setNote] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  function startEdit(entry: TrackerState['recentEntries'][number]) {
+    setEditingId(entry.id);
+    setProjectId(entry.projectId);
+    setStartedAt(toLocalDateTimeValue(entry.startedAt));
+    setEndedAt(toLocalDateTimeValue(entry.endedAt ?? entry.startedAt));
+    setNote(entry.note);
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!startedAt || !endedAt) return;
+    const values = {
+      startedAt: new Date(startedAt).toISOString(),
+      endedAt: new Date(endedAt).toISOString(),
+      note,
+    };
+    if (editingId) {
+      await onEdit({ id: editingId, ...values });
+      setEditingId(null);
+    } else {
+      await onCreate({ projectId, ...values });
+    }
+    setNote('');
+  }
+
   return (
-    <section className="data-card">
-      <div className="section-heading">
-        <div>
-          <span className="eyebrow">TODAY</span>
-          <h2>Time entries</h2>
+    <div className="split-view time-entry-view">
+      <section className="data-card">
+        <div className="section-heading">
+          <div>
+            <span className="eyebrow">RECENT</span>
+            <h2>Time entries</h2>
+          </div>
+          <strong>{formatDuration(tracker.todayTotals.trackedSeconds)} today</strong>
         </div>
-        <strong>{formatDuration(tracker.todayTotals.trackedSeconds)}</strong>
-      </div>
-      <EntryList entries={tracker.todayEntries} />
-    </section>
+        {tracker.recentEntries.length === 0 ? (
+          <EmptyState
+            title="No time entries yet"
+            text="Completed timer sessions and manual entries will appear here."
+          />
+        ) : (
+          <div className="entry-list">
+            {tracker.recentEntries.map((entry) => (
+              <article className="entry-row" key={entry.id}>
+                <div>
+                  <strong>{entry.projectName}</strong>
+                  <p>
+                    {entry.clientName}
+                    {entry.note ? ` · ${entry.note}` : ''}
+                  </p>
+                  <span className="entry-source">
+                    {entry.source === 'manual' ? 'Manual' : 'Timer'} ·{' '}
+                    {new Date(entry.startedAt).toLocaleString()}
+                  </span>
+                </div>
+                <div className="entry-meta">
+                  <strong>{formatDuration(entry.rawDurationSeconds ?? 0)}</strong>
+                  <button className="text-button" type="button" onClick={() => startEdit(entry)}>
+                    Edit
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+        {tracker.recentEntries.length === 100 && (
+          <p className="entry-source">Showing the latest 100 entries.</p>
+        )}
+      </section>
+      <form className="side-form manual-entry-form" onSubmit={(event) => void submit(event)}>
+        <span className="eyebrow">{editingId ? 'CORRECTION' : 'MANUAL ENTRY'}</span>
+        <h2>{editingId ? 'Edit time entry' : 'Add time manually'}</h2>
+        <p>
+          Times are saved in your local time zone. Existing billing and work snapshots are retained
+          when correcting an entry.
+        </p>
+        {!editingId && (
+          <label>
+            Project
+            <select
+              required
+              value={projectId}
+              onChange={(event) => setProjectId(event.target.value)}
+              disabled={tracker.projects.length === 0}
+            >
+              {tracker.projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {tracker.clients.find((client) => client.id === project.clientId)?.name} ·{' '}
+                  {project.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label>
+          Start
+          <input
+            required
+            type="datetime-local"
+            step={1}
+            value={startedAt}
+            onChange={(event) => setStartedAt(event.target.value)}
+          />
+        </label>
+        <label>
+          End
+          <input
+            required
+            type="datetime-local"
+            step={1}
+            value={endedAt}
+            onChange={(event) => setEndedAt(event.target.value)}
+          />
+        </label>
+        <label>
+          Note <small>(optional)</small>
+          <input
+            maxLength={2000}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder="What did you work on?"
+          />
+        </label>
+        <button
+          className="primary-button"
+          disabled={busy || (!editingId && !projectId)}
+          type="submit"
+        >
+          {busy ? 'Saving…' : editingId ? 'Save correction' : 'Add entry'}
+        </button>
+        {editingId && (
+          <button className="text-button" type="button" onClick={() => setEditingId(null)}>
+            Cancel edit
+          </button>
+        )}
+        {tracker.projects.length === 0 && !editingId && (
+          <p>Create an active project before adding time.</p>
+        )}
+      </form>
+    </div>
   );
 }
 

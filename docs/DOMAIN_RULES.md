@@ -49,13 +49,20 @@ Starting another timer while one is active offers:
 
 ## Manual entries
 
-Allowed, but reject:
+Manual entries use the same Project + optional Task context, snapshots and interval rules as timer
+entries. They resolve effective work type, billing and rounding at the entered start instant. Reject:
 
 - zero/negative duration;
 - future start/end;
 - end <= start;
 - overlaps;
 - duration beyond configured auto-stop maximum.
+
+Closed entries may be corrected by changing their start/end instants and note. The correction must
+remain closed, within the configured maximum duration, non-future and non-overlapping. Recalculate
+raw duration, rounded duration and calculated hourly amount using the entry's existing snapshots;
+never resolve current Client/Project terms again during a correction. Hierarchy and source are not
+editable.
 
 ## Auto-stop and recovery
 

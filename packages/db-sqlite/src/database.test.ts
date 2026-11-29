@@ -4,8 +4,10 @@ import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   CreateClient,
+  CreateManualTimeEntry,
   CreateProject,
   GetTrackerState,
+  EditTimeEntry,
   StartTimer,
   StopTimer,
 } from '@obt/application';
@@ -301,6 +303,108 @@ describe('first tracked session', () => {
       nonBillableSeconds: 0,
       learningSeconds: 0,
     });
+    db.close();
+  });
+});
+
+describe('manual time entries and corrections', () => {
+  it('creates a validated manual entry and edits its interval without changing its snapshots', () => {
+    const db = makeDb();
+    const createdAt = '2026-09-15T08:00:00.000Z';
+    db.prepare('INSERT INTO workers VALUES (?, ?, ?, ?, ?)').run(
+      ids.worker,
+      'Worker',
+      null,
+      createdAt,
+      createdAt,
+    );
+    const workers = new SqliteWorkerRepository(db);
+    const clients = new SqliteClientRepository(db);
+    const projects = new SqliteProjectRepository(db);
+    const billingTerms = new SqliteBillingTermRepository(db);
+    const entries = new SqliteTimeEntryRepository(db);
+    const settings = new SqliteSettingsRepository(db);
+    const unitOfWork = new SqliteUnitOfWork(db);
+    const clock = new MutableClock(new Date('2026-09-15T12:00:00.000Z'));
+    const generatedIds = new SequenceIds();
+    const client = new CreateClient(
+      clients,
+      billingTerms,
+      settings,
+      unitOfWork,
+      clock,
+      generatedIds,
+    ).execute({ name: 'Manual client' });
+    const project = new CreateProject(clients, projects, clock, generatedIds).execute({
+      clientId: client.id,
+      name: 'Manual project',
+    });
+    const createManual = new CreateManualTimeEntry(
+      workers,
+      clients,
+      projects,
+      billingTerms,
+      entries,
+      settings,
+      unitOfWork,
+      clock,
+      fixedTimeZone,
+      generatedIds,
+    );
+
+    const created = createManual.execute({
+      projectId: project.id,
+      startedAt: '2026-09-15T09:00:00.000Z',
+      endedAt: '2026-09-15T10:00:00.000Z',
+      note: 'Initial note',
+    });
+    expect(created.source).toBe('manual');
+    expect(created.rawDurationSeconds).toBe(3600);
+    expect(projects.getById(project.id)?.status).toBe('in_progress');
+    expect(entries.listRecent(ids.worker, 100)).toHaveLength(1);
+
+    expect(() =>
+      createManual.execute({
+        projectId: project.id,
+        startedAt: '2026-09-15T09:30:00.000Z',
+        endedAt: '2026-09-15T10:30:00.000Z',
+      }),
+    ).toThrow(/overlaps/);
+    expect(() =>
+      createManual.execute({
+        projectId: project.id,
+        startedAt: '2026-09-15T11:00:00.000Z',
+        endedAt: '2026-09-15T12:01:00.000Z',
+      }),
+    ).toThrow(/future/);
+
+    createManual.execute({
+      projectId: project.id,
+      startedAt: '2026-09-15T10:00:00.000Z',
+      endedAt: '2026-09-15T10:30:00.000Z',
+    });
+
+    const edit = new EditTimeEntry(workers, entries, settings, unitOfWork, clock, fixedTimeZone);
+    expect(() =>
+      edit.execute({
+        id: created.id,
+        startedAt: '2026-09-15T08:30:00.000Z',
+        endedAt: '2026-09-15T10:15:00.000Z',
+      }),
+    ).toThrow(/overlaps/);
+    edit.execute({
+      id: created.id,
+      startedAt: '2026-09-15T08:30:00.000Z',
+      endedAt: '2026-09-15T10:00:00.000Z',
+      note: 'Corrected note',
+    });
+    const updated = entries.getById(ids.worker, created.id);
+    expect(updated?.note).toBe('Corrected note');
+    expect(updated?.rawDurationSeconds).toBe(5400);
+    expect(updated?.source).toBe('manual');
+    expect(updated?.workTypeSnapshot).toBe(created.workTypeSnapshot);
+    expect(updated?.billingModelSnapshot).toBe(created.billingModelSnapshot);
+    expect(updated?.roundingModeSnapshot).toBe(created.roundingModeSnapshot);
     db.close();
   });
 });

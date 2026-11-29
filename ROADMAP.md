@@ -1,6 +1,6 @@
 # OB-Tracker — Development Roadmap
 
-**Baseline:** `b00c718` on `dev`. **Next:** 2.1, manual time entries with validation.
+**Baseline:** `5b22dbb` on `dev`. **Next:** 2.2, timer switching and recovery.
 
 ## Objective
 
@@ -39,9 +39,10 @@ billing and rounding snapshots.
 
 ## [ ] Phase 2 — Reliable daily tracking
 
-- [ ] **2.1 — Manual entries and corrections.** Add a dated entry and edit notes or other permitted fields.
-      Validate future times, durations and overlap against persisted entries, and preserve historical
-      snapshots on safe edits.
+- [x] **2.1 — Manual entries and corrections.** Add a dated entry and correct its note/start/end.
+      Reject future, non-positive, overlong and overlapping intervals against persisted entries.
+      Corrections recalculate duration and amount from the entry's original snapshots without
+      resolving current terms. Domain/SQLite integration tests and `pnpm check` pass.
 - [ ] **2.2 — Timer switching and recovery.** Stop the current timer and start another explicitly.
       Verify single-timer invariants, max-duration recovery, app restarts and system clock changes.
 - [ ] **2.3 — Daily history.** Navigate dates and verify displayed entries and totals for local

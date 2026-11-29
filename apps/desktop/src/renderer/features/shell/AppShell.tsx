@@ -87,7 +87,15 @@ export function AppShell({ state }: { state: BootstrapState }) {
           onOpenProjects={() => setActive('Projects')}
         />
       );
-    if (active === 'Time Entries') return <TimeEntriesView tracker={tracker} />;
+    if (active === 'Time Entries')
+      return (
+        <TimeEntriesView
+          tracker={tracker}
+          busy={busy}
+          onCreate={(input) => mutate(() => window.obTracker.createManualTimeEntry(input))}
+          onEdit={(input) => mutate(() => window.obTracker.editTimeEntry(input))}
+        />
+      );
     return <FeaturePlaceholder title={active} />;
   }
 

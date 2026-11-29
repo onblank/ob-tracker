@@ -505,6 +505,31 @@ select:focus {
   padding: 13px 4px;
   border-top: 1px solid var(--border);
 }
+
+.time-entry-view {
+  align-items: start;
+}
+.manual-entry-form {
+  max-height: calc(100vh - 150px);
+  overflow: auto;
+}
+.entry-source {
+  display: block;
+  margin-top: 5px;
+  color: #798397;
+  font-size: 11px;
+}
+.text-button {
+  border: 0;
+  padding: 4px 0;
+  background: transparent;
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 750;
+}
+.text-button:hover {
+  text-decoration: underline;
+}
 .entity-row:first-child,
 .entry-row:first-child {
   border-top: 0;

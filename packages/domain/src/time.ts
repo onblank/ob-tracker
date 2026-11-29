@@ -36,6 +36,21 @@ export function shouldAutoStop(input: {
   return input.nowMs >= autoStopAt(input.startedAtMs, input.maxDurationSeconds);
 }
 
+export function validateManualEntryInterval(input: {
+  startedAtMs: number;
+  endedAtMs: number;
+  nowMs: number;
+  maxDurationSeconds: number;
+}): void {
+  validateInterval(input);
+  if (!Number.isFinite(input.nowMs)) throw new Error('Current time must be finite');
+  if (input.endedAtMs > input.nowMs) throw new Error('Time entries cannot end in the future');
+  if (!Number.isInteger(input.maxDurationSeconds) || input.maxDurationSeconds <= 0)
+    throw new Error('Maximum time-entry duration must be a positive integer');
+  if (input.endedAtMs - input.startedAtMs > input.maxDurationSeconds * 1000)
+    throw new Error('Time entry exceeds the configured maximum duration');
+}
+
 export function calculateClosedTimeEntry(input: {
   startedAtMs: number;
   endedAtMs: number;

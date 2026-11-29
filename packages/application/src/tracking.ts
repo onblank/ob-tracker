@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { calculateClosedTimeEntry, resolveEntryBillingTerm, resolveWorkType } from '@obt/domain';
+import {
+  calculateClosedTimeEntry,
+  resolveEntryBillingTerm,
+  resolveWorkType,
+  validateManualEntryInterval,
+} from '@obt/domain';
 import type {
   BillingTerm,
   BillingTermRepository,
@@ -33,10 +38,24 @@ const startTimerSchema = z.object({
   projectId: z.string().uuid(),
   note: z.string().trim().max(2_000).default(''),
 });
+const manualTimeEntrySchema = z.object({
+  projectId: z.string().uuid(),
+  startedAt: z.string().datetime({ offset: true }),
+  endedAt: z.string().datetime({ offset: true }),
+  note: z.string().trim().max(2_000).default(''),
+});
+const editTimeEntrySchema = z.object({
+  id: z.string().uuid(),
+  startedAt: z.string().datetime({ offset: true }),
+  endedAt: z.string().datetime({ offset: true }),
+  note: z.string().trim().max(2_000).default(''),
+});
 
 export type CreateClientInput = z.input<typeof createClientSchema>;
 export type CreateProjectInput = z.input<typeof createProjectSchema>;
 export type StartTimerInput = z.input<typeof startTimerSchema>;
+export type ManualTimeEntryInput = z.input<typeof manualTimeEntrySchema>;
+export type EditTimeEntryInput = z.input<typeof editTimeEntrySchema>;
 
 export interface TodayTotals {
   readonly trackedSeconds: number;
@@ -50,6 +69,7 @@ export interface TrackerState {
   readonly projects: Project[];
   readonly activeEntry: TimeEntryListItem | null;
   readonly todayEntries: TimeEntryListItem[];
+  readonly recentEntries: TimeEntryListItem[];
   readonly todayTotals: TodayTotals;
 }
 
@@ -95,6 +115,7 @@ export class GetTrackerState {
       projects: this.projects.listActive(),
       activeEntry: this.entries.getActive(worker.id),
       todayEntries,
+      recentEntries: this.entries.listRecent(worker.id, 100),
       todayTotals: calculateTodayTotals(todayEntries),
     };
   }
@@ -231,6 +252,7 @@ export class StartTimer {
       endedTimezone: null,
       endedUtcOffsetMinutes: null,
       note: input.note,
+      source: 'timer',
       stopReason: null,
       workTypeSnapshot: resolveWorkType({
         client: client.workType,
@@ -296,6 +318,196 @@ export class StopTimer {
         roundedDurationSeconds: result.roundedDurationSeconds,
         calculatedAmountMinor: result.calculatedAmountMinor,
         updatedAt: endedAtIso,
+      }),
+    );
+  }
+}
+
+function offsetAt(date: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  const wallClockUtc = Date.UTC(
+    Number(values.year),
+    Number(values.month) - 1,
+    Number(values.day),
+    Number(values.hour),
+    Number(values.minute),
+    Number(values.second),
+  );
+  return Math.round((wallClockUtc - Math.floor(date.getTime() / 1000) * 1000) / 60_000);
+}
+
+function validateEntryTimes(input: {
+  startedAt: string;
+  endedAt: string;
+  now: Date;
+  maxDurationSeconds: number;
+}): { started: Date; ended: Date } {
+  const started = new Date(input.startedAt);
+  const ended = new Date(input.endedAt);
+  validateManualEntryInterval({
+    startedAtMs: started.getTime(),
+    endedAtMs: ended.getTime(),
+    nowMs: input.now.getTime(),
+    maxDurationSeconds: input.maxDurationSeconds,
+  });
+  return { started, ended };
+}
+
+export class CreateManualTimeEntry {
+  public constructor(
+    private readonly workers: WorkerRepository,
+    private readonly clients: ClientRepository,
+    private readonly projects: ProjectRepository,
+    private readonly billingTerms: BillingTermRepository,
+    private readonly entries: TimeEntryRepository,
+    private readonly settings: SettingsRepository,
+    private readonly unitOfWork: UnitOfWork,
+    private readonly clock: Clock,
+    private readonly timeZone: TimeZoneProvider,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  public execute(rawInput: ManualTimeEntryInput): TimeEntry {
+    const input = manualTimeEntrySchema.parse(rawInput);
+    const worker = this.workers.getLocal();
+    if (!worker) throw new Error('Complete onboarding before adding time entries.');
+    if (this.entries.getActive(worker.id))
+      throw new Error('Stop the current timer before adding time.');
+    const project = this.projects.getById(input.projectId);
+    if (!project || project.archivedAt !== null) throw new Error('Choose an active project.');
+    if (project.status === 'completed')
+      throw new Error('Reopen the completed project before tracking time.');
+    const client = this.clients.getById(project.clientId);
+    if (!client || client.archivedAt !== null)
+      throw new Error('The project client is archived or unavailable.');
+    const settings = this.settings.get();
+    const now = this.clock.now();
+    const { started, ended } = validateEntryTimes({
+      startedAt: input.startedAt,
+      endedAt: input.endedAt,
+      now,
+      maxDurationSeconds: settings.autoStopSeconds,
+    });
+    if (this.entries.hasOverlap(worker.id, started.toISOString(), ended.toISOString()))
+      throw new Error('Time entry overlaps an existing entry.');
+
+    const startedAt = started.toISOString();
+    const endedAt = ended.toISOString();
+    const effectiveTerm = resolveEntryBillingTerm({
+      client: this.billingTerms.findEffectiveForClient(client.id, startedAt),
+      project: this.billingTerms.findEffectiveForProject(project.id, startedAt),
+      task: null,
+    });
+    const billingModel = effectiveTerm?.billingModel ?? 'none';
+    const calculated = calculateClosedTimeEntry({
+      startedAtMs: started.getTime(),
+      endedAtMs: ended.getTime(),
+      workType: resolveWorkType({ client: client.workType, project: project.workTypeOverride }),
+      billingModel,
+      hourlyRateMinor: billingModel === 'hourly' ? (effectiveTerm?.hourlyRateMinor ?? null) : null,
+      currencyCode: billingModel === 'none' ? null : (effectiveTerm?.currencyCode ?? null),
+      roundingMode: settings.roundingMode,
+      roundingIncrementMinutes: settings.roundingIncrementMinutes,
+    });
+    const zone = this.timeZone.current().timeZone;
+    const createdAt = now.toISOString();
+    const entry: TimeEntry = {
+      id: this.ids.generate(),
+      workerId: worker.id,
+      clientId: client.id,
+      projectId: project.id,
+      taskId: null,
+      startedAt,
+      endedAt,
+      startedTimezone: zone,
+      startedUtcOffsetMinutes: offsetAt(started, zone),
+      endedTimezone: zone,
+      endedUtcOffsetMinutes: offsetAt(ended, zone),
+      note: input.note,
+      source: 'manual',
+      stopReason: 'manual',
+      workTypeSnapshot: resolveWorkType({
+        client: client.workType,
+        project: project.workTypeOverride,
+      }),
+      billingModelSnapshot: billingModel,
+      billingTermIdSnapshot: effectiveTerm?.id ?? null,
+      hourlyRateMinorSnapshot:
+        billingModel === 'hourly' ? (effectiveTerm?.hourlyRateMinor ?? null) : null,
+      currencyCodeSnapshot: billingModel === 'none' ? null : (effectiveTerm?.currencyCode ?? null),
+      roundingModeSnapshot: settings.roundingMode,
+      roundingIncrementMinutesSnapshot: settings.roundingIncrementMinutes,
+      ...calculated,
+      createdAt,
+      updatedAt: createdAt,
+    };
+    return this.unitOfWork.transaction(() => {
+      this.entries.create(entry);
+      if (project.status === 'not_started') this.projects.markInProgress(project.id, createdAt);
+      return entry;
+    });
+  }
+}
+
+export class EditTimeEntry {
+  public constructor(
+    private readonly workers: WorkerRepository,
+    private readonly entries: TimeEntryRepository,
+    private readonly settings: SettingsRepository,
+    private readonly unitOfWork: UnitOfWork,
+    private readonly clock: Clock,
+    private readonly timeZone: TimeZoneProvider,
+  ) {}
+
+  public execute(rawInput: EditTimeEntryInput): void {
+    const input = editTimeEntrySchema.parse(rawInput);
+    const worker = this.workers.getLocal();
+    if (!worker) throw new Error('Complete onboarding before editing time entries.');
+    const existing = this.entries.getById(worker.id, input.id);
+    if (!existing || !existing.endedAt) throw new Error('Choose a completed time entry to edit.');
+    const now = this.clock.now();
+    const settings = this.settings.get();
+    const { started, ended } = validateEntryTimes({
+      startedAt: input.startedAt,
+      endedAt: input.endedAt,
+      now,
+      maxDurationSeconds: settings.autoStopSeconds,
+    });
+    if (this.entries.hasOverlap(worker.id, started.toISOString(), ended.toISOString(), existing.id))
+      throw new Error('Time entry overlaps an existing entry.');
+    const calculated = calculateClosedTimeEntry({
+      startedAtMs: started.getTime(),
+      endedAtMs: ended.getTime(),
+      workType: existing.workTypeSnapshot,
+      billingModel: existing.billingModelSnapshot,
+      hourlyRateMinor: existing.hourlyRateMinorSnapshot,
+      currencyCode: existing.currencyCodeSnapshot,
+      roundingMode: existing.roundingModeSnapshot,
+      roundingIncrementMinutes: existing.roundingIncrementMinutesSnapshot,
+    });
+    const zone = this.timeZone.current().timeZone;
+    this.unitOfWork.transaction(() =>
+      this.entries.updateClosed({
+        id: existing.id,
+        startedAt: started.toISOString(),
+        endedAt: ended.toISOString(),
+        startedTimezone: zone,
+        startedUtcOffsetMinutes: offsetAt(started, zone),
+        endedTimezone: zone,
+        endedUtcOffsetMinutes: offsetAt(ended, zone),
+        note: input.note,
+        ...calculated,
+        updatedAt: now.toISOString(),
       }),
     );
   }

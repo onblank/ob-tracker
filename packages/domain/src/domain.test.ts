@@ -8,6 +8,7 @@ import {
   resolveWorkType,
   roundDurationSeconds,
   shouldAutoStop,
+  validateManualEntryInterval,
 } from './index';
 
 describe('work type', () => {
@@ -74,6 +75,34 @@ describe('auto-stop', () => {
     expect(autoStopAt(1000, 86400)).toBe(86401000);
     expect(shouldAutoStop({ startedAtMs: 1000, nowMs: 86401000, maxDurationSeconds: 86400 })).toBe(
       true,
+    );
+  });
+});
+describe('manual time entry validation', () => {
+  const nowMs = Date.parse('2026-09-15T12:00:00.000Z');
+  it('accepts a closed interval within the configured maximum', () => {
+    expect(() =>
+      validateManualEntryInterval({
+        startedAtMs: nowMs - 60 * 60 * 1000,
+        endedAtMs: nowMs,
+        nowMs,
+        maxDurationSeconds: 86400,
+      }),
+    ).not.toThrow();
+  });
+  it('rejects future, empty and overlong intervals', () => {
+    const valid = {
+      startedAtMs: nowMs - 60_000,
+      endedAtMs: nowMs,
+      nowMs,
+      maxDurationSeconds: 86400,
+    };
+    expect(() => validateManualEntryInterval({ ...valid, endedAtMs: nowMs + 1 })).toThrow(/future/);
+    expect(() => validateManualEntryInterval({ ...valid, startedAtMs: nowMs })).toThrow(
+      /positive duration/,
+    );
+    expect(() => validateManualEntryInterval({ ...valid, startedAtMs: nowMs - 86401_000 })).toThrow(
+      /maximum duration/,
     );
   });
 });

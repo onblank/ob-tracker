@@ -4,6 +4,8 @@ import type {
   CreateClientInput,
   CreateProjectInput,
   StartTimerInput,
+  ManualTimeEntryInput,
+  EditTimeEntryInput,
   TrackerState,
 } from '@obt/application';
 
@@ -15,6 +17,8 @@ export const IPC = {
   projectCreate: 'project:create',
   timerStart: 'timer:start',
   timerStop: 'timer:stop',
+  timeEntryCreate: 'time-entry:create',
+  timeEntryEdit: 'time-entry:edit',
   windowHide: 'window:hide',
 } as const;
 
@@ -26,5 +30,7 @@ export interface ObTrackerDesktopApi {
   createProject(input: CreateProjectInput): Promise<TrackerState>;
   startTimer(input: StartTimerInput): Promise<TrackerState>;
   stopTimer(): Promise<TrackerState>;
+  createManualTimeEntry(input: ManualTimeEntryInput): Promise<TrackerState>;
+  editTimeEntry(input: EditTimeEntryInput): Promise<TrackerState>;
   hideWindow(): Promise<void>;
 }
