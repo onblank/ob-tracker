@@ -60,10 +60,15 @@ export function ImportExportView({ onImported }: { onImported: () => Promise<voi
         </p>
         <div className="backup-actions">
           <button className="primary-button" disabled={busy} onClick={() => void exportData()}>
-            {busy ? 'Working…' : 'Export .obtracker archive'}
+            {busy ? 'Exporting…' : 'Export'}
           </button>
-          <button className="secondary-button" disabled={busy} onClick={() => void importData()}>
-            Import .obtracker archive…
+          <button
+            aria-label="Import .obtracker archive"
+            className="secondary-button"
+            disabled={busy}
+            onClick={() => void importData()}
+          >
+            Import
           </button>
         </div>
       </section>

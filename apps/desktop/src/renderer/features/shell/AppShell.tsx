@@ -213,6 +213,7 @@ export function AppShell({ state }: { state: BootstrapState }) {
           busy={busy}
           onCreate={(input) => mutate(() => window.obTracker.createManualTimeEntry(input))}
           onEdit={(input) => mutate(() => window.obTracker.editTimeEntry(input))}
+          onDelete={(input) => mutate(() => window.obTracker.deleteTimeEntry(input))}
         />
       );
     return <FeaturePlaceholder title={active} />;

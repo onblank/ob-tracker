@@ -98,6 +98,7 @@ const editTimeEntrySchema = z.object({
   endedAt: z.string().datetime({ offset: true }),
   note: z.string().trim().max(2_000).default(''),
 });
+const deleteTimeEntrySchema = z.object({ id: z.string().uuid() });
 const localDateSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -122,6 +123,7 @@ export type EntityArchiveInput = z.input<typeof entityArchiveSchema>;
 export type StartTimerInput = z.input<typeof startTimerSchema>;
 export type ManualTimeEntryInput = z.input<typeof manualTimeEntrySchema>;
 export type EditTimeEntryInput = z.input<typeof editTimeEntrySchema>;
+export type DeleteTimeEntryInput = z.input<typeof deleteTimeEntrySchema>;
 export type GetDailyHistoryInput = z.input<typeof localDateSchema>;
 
 export interface TodayTotals {
@@ -1465,5 +1467,22 @@ export class EditTimeEntry {
         updatedAt: now.toISOString(),
       }),
     );
+  }
+}
+
+export class DeleteTimeEntry {
+  public constructor(
+    private readonly workers: WorkerRepository,
+    private readonly entries: TimeEntryRepository,
+    private readonly unitOfWork: UnitOfWork,
+  ) {}
+
+  public execute(rawInput: DeleteTimeEntryInput): void {
+    const input = deleteTimeEntrySchema.parse(rawInput);
+    const worker = this.workers.getLocal();
+    if (!worker) throw new Error('Complete onboarding before deleting time entries.');
+    const existing = this.entries.getById(worker.id, input.id);
+    if (!existing || !existing.endedAt) throw new Error('Choose a completed time entry to delete.');
+    this.unitOfWork.transaction(() => this.entries.deleteClosed(worker.id, existing.id));
   }
 }

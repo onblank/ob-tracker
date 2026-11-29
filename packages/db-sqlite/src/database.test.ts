@@ -25,6 +25,7 @@ import {
   GetDailyHistory,
   GetTimeReport,
   EditTimeEntry,
+  DeleteTimeEntry,
   MonitorActiveTimer,
   StartTimer,
   StopTimer,
@@ -644,6 +645,26 @@ describe('manual time entries and corrections', () => {
     expect(updated?.workTypeSnapshot).toBe(created.workTypeSnapshot);
     expect(updated?.billingModelSnapshot).toBe(created.billingModelSnapshot);
     expect(updated?.roundingModeSnapshot).toBe(created.roundingModeSnapshot);
+    const deleteEntry = new DeleteTimeEntry(workers, entries, unitOfWork);
+    deleteEntry.execute({ id: created.id });
+    expect(entries.getById(ids.worker, created.id)).toBeNull();
+    expect(() => deleteEntry.execute({ id: created.id })).toThrow(/completed time entry/);
+    const startTimer = new StartTimer(
+      workers,
+      clients,
+      projects,
+      tasks,
+      billingTerms,
+      entries,
+      settings,
+      unitOfWork,
+      clock,
+      fixedTimeZone,
+      generatedIds,
+    );
+    const active = startTimer.execute({ projectId: project.id, taskId: null });
+    expect(() => deleteEntry.execute({ id: active.id })).toThrow(/completed time entry/);
+    expect(entries.getActive(ids.worker)?.id).toBe(active.id);
     db.close();
   });
 });

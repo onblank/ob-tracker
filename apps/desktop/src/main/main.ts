@@ -25,6 +25,7 @@ import {
   GetTimeReport,
   GetTrackerState,
   EditTimeEntry,
+  DeleteTimeEntry,
   MonitorActiveTimer,
   RestoreClient,
   RestoreProject,
@@ -64,6 +65,7 @@ import type {
   StartTimerInput,
   ManualTimeEntryInput,
   EditTimeEntryInput,
+  DeleteTimeEntryInput,
   GetTimeReportInput,
   UpdateDesktopPreferencesInput,
   UpdateBackupPreferencesInput,
@@ -128,9 +130,10 @@ function getMigrationsDirectory(): string {
 }
 
 function getTrayIconPath(): string {
+  const filename = process.platform === 'darwin' ? 'tray-icon-template.png' : 'tray-icon.png';
   return app.isPackaged
-    ? join(process.resourcesPath, 'tray-icon.png')
-    : join(app.getAppPath(), 'build/tray-icon.png');
+    ? join(process.resourcesPath, filename)
+    : join(app.getAppPath(), 'build', filename);
 }
 
 function showMainWindow(): void {
@@ -167,6 +170,8 @@ function registerGlobalShortcut(shortcut: string | null, onTrigger: () => void):
 
 function createTray(hasActiveTimer: () => boolean, stopActiveTimer: () => void): () => void {
   const icon = nativeImage.createFromPath(getTrayIconPath());
+  if (icon.isEmpty()) throw new Error(`Could not load tray icon: ${getTrayIconPath()}`);
+  if (process.platform === 'darwin') icon.setTemplateImage(true);
   tray = new Tray(icon);
   tray.setToolTip('OB-Tracker');
   const updateMenu = () =>
@@ -355,6 +360,7 @@ async function start(): Promise<void> {
     ids,
   );
   const editTimeEntry = new EditTimeEntry(workers, entries, settings, unitOfWork, clock, timeZone);
+  const deleteTimeEntry = new DeleteTimeEntry(workers, entries, unitOfWork);
   const stopTimerAt = new StopTimerAt(workers, entries, unitOfWork, clock, timeZone);
   const updateDesktopPreferences = new UpdateDesktopPreferences(settings);
   const updateBackupPreferences = new UpdateBackupPreferences(settings);
@@ -936,6 +942,10 @@ async function start(): Promise<void> {
   });
   ipcMain.handle(IPC.timeEntryEdit, (_event, input: unknown) => {
     editTimeEntry.execute(input as EditTimeEntryInput);
+    return getTrackerState.execute();
+  });
+  ipcMain.handle(IPC.timeEntryDelete, (_event, input: unknown) => {
+    deleteTimeEntry.execute(input as DeleteTimeEntryInput);
     return getTrackerState.execute();
   });
   ipcMain.handle(IPC.windowHide, () => mainWindow?.hide());

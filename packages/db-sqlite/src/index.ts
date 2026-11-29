@@ -739,6 +739,13 @@ export class SqliteTimeEntryRepository implements TimeEntryRepository {
     if (result.changes !== 1) throw new Error('Completed time entry could not be updated.');
   }
 
+  public deleteClosed(workerId: string, id: string): void {
+    const result = this.db
+      .prepare('DELETE FROM time_entries WHERE id = ? AND worker_id = ? AND ended_at IS NOT NULL')
+      .run(id, workerId);
+    if (result.changes !== 1) throw new Error('Completed time entry could not be deleted.');
+  }
+
   public hasOverlap(
     workerId: string,
     startedAt: string,

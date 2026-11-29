@@ -18,7 +18,8 @@
     "package": "pnpm build && electron-builder",
     "package:win": "pnpm build && electron-builder --win",
     "package:mac": "pnpm build && electron-builder --mac",
-    "package:linux": "pnpm build && electron-builder --linux"
+    "package:linux": "pnpm build && electron-builder --linux",
+    "generate:tray-template": "node scripts/generate-tray-template.mjs"
   },
   "dependencies": {
     "@obt/application": "workspace:*",

@@ -143,7 +143,9 @@ entries or distorted totals.
       The current branch builds a universal macOS DMG and `hdiutil verify` confirms its image
       integrity, but it has not been installed or exercised. Windows NSIS, Linux AppImage and Debian
       installation/upgrade runs are also pending. Keep this iteration open until the matrix contains
-      passing native evidence for every distribution target.
+      passing native evidence for every distribution target. First-run feedback on macOS also led to
+      a shorter Import/Export control label, a monochrome template tray icon for the menu bar, and an
+      explicit delete action for completed time entries.
 - [ ] **6.3 — Publish v1.** Review installer trust/signing status, verify downloadable assets and
       recovery instructions, and record owner approval once the product and interchange contracts
       are stable.

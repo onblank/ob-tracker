@@ -178,6 +178,10 @@ Metadata:
 
 An active entry has `ended_at IS NULL` and no closed-entry result fields. A closed entry has all closing/result fields populated.
 
+The local Worker may explicitly delete a completed entry. Active entries are not deletable through
+the application. A deletion physically removes the row and therefore removes it from subsequent
+history, reports, backups created afterward and portable exports; prior backup files remain intact.
+
 `calculated_amount_minor` is the time-entry component only. Hourly entries may generate an amount. Fixed amounts remain in `billing_terms` and are never repeated per time entry.
 
 Constraints/triggers enforce:

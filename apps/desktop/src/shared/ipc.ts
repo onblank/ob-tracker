@@ -6,6 +6,7 @@ import type {
   StartTimerInput,
   ManualTimeEntryInput,
   EditTimeEntryInput,
+  DeleteTimeEntryInput,
   DailyHistory,
   GetDailyHistoryInput,
   CreateTaskInput,
@@ -52,6 +53,7 @@ export const IPC = {
   timerStop: 'timer:stop',
   timeEntryCreate: 'time-entry:create',
   timeEntryEdit: 'time-entry:edit',
+  timeEntryDelete: 'time-entry:delete',
   historyGetDay: 'history:get-day',
   reportGet: 'report:get',
   reportExportCsv: 'report:export-csv',
@@ -105,6 +107,7 @@ export interface ObTrackerDesktopApi {
   stopTimer(): Promise<TrackerState>;
   createManualTimeEntry(input: ManualTimeEntryInput): Promise<TrackerState>;
   editTimeEntry(input: EditTimeEntryInput): Promise<TrackerState>;
+  deleteTimeEntry(input: DeleteTimeEntryInput): Promise<TrackerState>;
   getDailyHistory(date: GetDailyHistoryInput): Promise<DailyHistory>;
   getTimeReport(input: GetTimeReportInput): Promise<TimeReport>;
   exportTimeReportCsv(input: GetTimeReportInput): Promise<boolean>;

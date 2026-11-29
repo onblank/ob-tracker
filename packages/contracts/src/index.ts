@@ -281,6 +281,7 @@ export interface TimeEntryRepository {
   create(input: TimeEntry): void;
   close(input: CloseTimeEntryInput): void;
   updateClosed(input: UpdateClosedTimeEntryInput): void;
+  deleteClosed(workerId: string, id: string): void;
   hasOverlap(workerId: string, startedAt: string, endedAt: string, excludeId?: string): boolean;
   listSince(workerId: string, since: string): TimeEntryListItem[];
   listRecent(workerId: string, limit: number): TimeEntryListItem[];

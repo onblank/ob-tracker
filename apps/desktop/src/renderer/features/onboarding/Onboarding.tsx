@@ -196,12 +196,13 @@ export function Onboarding({ initialSettings, onComplete }: Props) {
             {busy ? 'Saving…' : t('start')}
           </button>
           <button
+            aria-label="Import existing .obtracker data"
             className="secondary-button"
             disabled={busy}
             onClick={() => void importArchive()}
             type="button"
           >
-            {busy ? 'Importing…' : 'Import existing .obtracker data'}
+            {busy ? 'Importing…' : 'Import'}
           </button>
         </form>
       </section>

@@ -854,6 +854,14 @@ select:focus {
   color: #788397;
   font-size: 11px;
 }
+.entry-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.text-button--danger {
+  color: #b42318;
+}
 .inline-empty {
   min-height: 150px;
   display: grid;

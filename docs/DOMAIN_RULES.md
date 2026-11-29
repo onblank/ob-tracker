@@ -94,6 +94,10 @@ raw duration, rounded duration and calculated hourly amount using the entry's ex
 never resolve current Client/Project terms again during a correction. Hierarchy and source are not
 editable.
 
+Completed entries can also be permanently deleted by the local Worker after explicit confirmation.
+Active timer entries cannot be deleted through this action. Deletion removes the row from history,
+reports and future portable exports; it does not alter existing backup files.
+
 ## Daily history
 
 Entries are grouped by the local calendar date of `started_at`; a session crossing midnight remains

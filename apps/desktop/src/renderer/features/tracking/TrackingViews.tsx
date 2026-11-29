@@ -1746,6 +1746,7 @@ export function TimeEntriesView({
   busy,
   onCreate,
   onEdit,
+  onDelete,
 }: {
   tracker: TrackerState;
   busy: boolean;
@@ -1757,6 +1758,7 @@ export function TimeEntriesView({
     note: string;
   }): Promise<boolean>;
   onEdit(input: { id: string; startedAt: string; endedAt: string; note: string }): Promise<boolean>;
+  onDelete(input: { id: string }): Promise<boolean>;
 }) {
   const now = useMemo(() => new Date(), []);
   const today = localDateString(new Date());
@@ -1874,6 +1876,14 @@ export function TimeEntriesView({
       setRefreshKey((value) => value + 1);
     }
     setNote('');
+  }
+
+  async function deleteEntry(id: string) {
+    if (!window.confirm('Delete this time entry permanently? This cannot be undone.')) return;
+    const deleted = await onDelete({ id });
+    if (!deleted) return;
+    if (editingId === id) setEditingId(null);
+    setRefreshKey((value) => value + 1);
   }
 
   function navigateTo(date: string) {
@@ -1996,9 +2006,18 @@ export function TimeEntriesView({
                 <div className="entry-meta">
                   <strong>{formatDuration(entry.rawDurationSeconds ?? 0)}</strong>
                   <span>Rounded {formatDuration(entry.roundedDurationSeconds ?? 0)}</span>
-                  <button className="text-button" type="button" onClick={() => startEdit(entry)}>
-                    Edit
-                  </button>
+                  <div className="entry-actions">
+                    <button className="text-button" type="button" onClick={() => startEdit(entry)}>
+                      Edit
+                    </button>
+                    <button
+                      className="text-button text-button--danger"
+                      type="button"
+                      onClick={() => void deleteEntry(entry.id)}
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </div>
               </article>
             ))}
