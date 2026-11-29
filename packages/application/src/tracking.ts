@@ -29,6 +29,8 @@ import type {
   Task,
   TaskRepository,
   WorkActual,
+  ReportPeriod,
+  TimeReport,
   UnitOfWork,
   WorkerRepository,
 } from '@obt/contracts';
@@ -274,6 +276,162 @@ export class GetDailyHistory {
     const endExclusive = instantForLocalMidnight(addCalendarDays(date, 1), zone).toISOString();
     const entries = this.entries.listStartedBetween(worker.id, startInclusive, endExclusive);
     return { date, entries, totals: calculateDailyTotals(entries) };
+  }
+}
+
+const reportInputSchema = z.object({
+  period: z.enum(['day', 'week', 'month']),
+  referenceDate: localDateSchema,
+  clientId: z.string().uuid().nullable().default(null),
+});
+export type GetTimeReportInput = z.input<typeof reportInputSchema>;
+
+function periodDates(period: ReportPeriod, referenceDate: string): { start: string; end: string } {
+  const [year, month, day] = referenceDate.split('-').map(Number);
+  const reference = new Date(Date.UTC(year!, month! - 1, day!));
+  if (period === 'day') return { start: referenceDate, end: addCalendarDays(referenceDate, 1) };
+  if (period === 'week') {
+    const daysFromMonday = (reference.getUTCDay() + 6) % 7;
+    const start = addCalendarDays(referenceDate, -daysFromMonday);
+    return { start, end: addCalendarDays(start, 7) };
+  }
+  const start = `${year}-${String(month).padStart(2, '0')}-01`;
+  const end =
+    month === 12 ? `${year! + 1}-01-01` : `${year}-${String(month! + 1).padStart(2, '0')}-01`;
+  return { start, end };
+}
+
+export class GetTimeReport {
+  public constructor(
+    private readonly workers: WorkerRepository,
+    private readonly clients: ClientRepository,
+    private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
+    private readonly entries: TimeEntryRepository,
+    private readonly billingTerms: BillingTermRepository,
+    private readonly timeZone: TimeZoneProvider,
+  ) {}
+
+  public execute(rawInput: GetTimeReportInput): TimeReport {
+    const input = reportInputSchema.parse(rawInput);
+    const worker = this.workers.getLocal();
+    if (!worker) throw new Error('Complete onboarding before viewing reports.');
+    if (input.clientId && !this.clients.getById(input.clientId))
+      throw new Error('Choose a valid client for the report.');
+
+    const { start, end } = periodDates(input.period, input.referenceDate);
+    const zone = this.timeZone.current().timeZone;
+    const startInclusive = instantForLocalMidnight(start, zone).toISOString();
+    const endExclusive = instantForLocalMidnight(end, zone).toISOString();
+    const entries = this.entries
+      .listStartedBetween(worker.id, startInclusive, endExclusive)
+      .filter((entry) => input.clientId === null || entry.clientId === input.clientId);
+
+    const hourlyByCurrency = new Map<string, number>();
+    const latestProjectTerms = new Map<string, { at: string; term: BillingTerm | null }>();
+    const latestTaskTerms = new Map<string, { at: string; term: BillingTerm | null }>();
+    let trackedSeconds = 0;
+    let roundedSeconds = 0;
+    let billableSeconds = 0;
+    let nonBillableSeconds = 0;
+    let learningSeconds = 0;
+
+    for (const entry of entries) {
+      const rawSeconds = entry.rawDurationSeconds ?? 0;
+      trackedSeconds += rawSeconds;
+      roundedSeconds += entry.roundedDurationSeconds ?? 0;
+      if (entry.workTypeSnapshot === 'billable') billableSeconds += rawSeconds;
+      if (entry.workTypeSnapshot === 'non_billable') nonBillableSeconds += rawSeconds;
+      if (entry.workTypeSnapshot === 'learning') learningSeconds += rawSeconds;
+      if (entry.billingModelSnapshot === 'hourly' && entry.currencyCodeSnapshot) {
+        hourlyByCurrency.set(
+          entry.currencyCodeSnapshot,
+          (hourlyByCurrency.get(entry.currencyCodeSnapshot) ?? 0) +
+            (entry.calculatedAmountMinor ?? 0),
+        );
+      }
+
+      const projectTerm = this.billingTerms.findEffectiveForProject(
+        entry.projectId,
+        entry.startedAt,
+      );
+      const previousProject = latestProjectTerms.get(entry.projectId);
+      if (!previousProject || entry.startedAt > previousProject.at)
+        latestProjectTerms.set(entry.projectId, { at: entry.startedAt, term: projectTerm });
+      if (entry.taskId) {
+        const taskTerm = this.billingTerms.findEffectiveForTask(entry.taskId, entry.startedAt);
+        const previousTask = latestTaskTerms.get(entry.taskId);
+        if (!previousTask || entry.startedAt > previousTask.at)
+          latestTaskTerms.set(entry.taskId, { at: entry.startedAt, term: taskTerm });
+      }
+    }
+
+    const fixedContracts: TimeReport['fixedContracts'] = [];
+    for (const [projectId, latest] of latestProjectTerms) {
+      const term = latest.term;
+      if (
+        !term ||
+        term.billingModel !== 'fixed' ||
+        term.fixedAmountMinor === null ||
+        !term.currencyCode
+      )
+        continue;
+      const project = this.projects.getById(projectId);
+      const client = project ? this.clients.getById(project.clientId) : null;
+      if (!project || !client) continue;
+      fixedContracts.push({
+        termId: term.id,
+        targetType: 'project',
+        targetName: `${client.name} · ${project.name}`,
+        currencyCode: term.currencyCode,
+        amountMinor: term.fixedAmountMinor,
+        effectiveFrom: term.effectiveFrom,
+      });
+    }
+    for (const [taskId, latest] of latestTaskTerms) {
+      const term = latest.term;
+      if (
+        !term ||
+        term.billingModel !== 'fixed' ||
+        term.fixedAmountMinor === null ||
+        !term.currencyCode
+      )
+        continue;
+      const task = this.tasks.getById(taskId);
+      const project = task ? this.projects.getById(task.projectId) : null;
+      const client = project ? this.clients.getById(project.clientId) : null;
+      if (!task || !project || !client) continue;
+      fixedContracts.push({
+        termId: term.id,
+        targetType: 'task',
+        targetName: `${client.name} · ${project.name} · ${task.name}`,
+        currencyCode: term.currencyCode,
+        amountMinor: term.fixedAmountMinor,
+        effectiveFrom: term.effectiveFrom,
+      });
+    }
+
+    return {
+      period: input.period,
+      startDate: start,
+      endDate: addCalendarDays(end, -1),
+      clientId: input.clientId,
+      entries,
+      totals: {
+        trackedSeconds,
+        roundedSeconds,
+        billableSeconds,
+        nonBillableSeconds,
+        learningSeconds,
+      },
+      hourlyAmounts: [...hourlyByCurrency].map(([currencyCode, amountMinor]) => ({
+        currencyCode,
+        amountMinor,
+      })),
+      fixedContracts: fixedContracts.sort((left, right) =>
+        left.targetName.localeCompare(right.targetName),
+      ),
+    };
   }
 }
 

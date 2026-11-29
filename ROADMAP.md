@@ -84,7 +84,15 @@ entries or distorted totals.
 - [ ] **4.2 — Reports and CSV.** Verify daily/weekly/monthly totals, raw and rounded durations,
       calculated hourly and fixed contract values against representative records. Keep these values
       distinct from recognized revenue. Export generic CSV
-      and check its totals against the same report selection.
+      and check its totals against the same report selection. Implemented on `feature/reports-csv`:
+      reports query completed entries by local start date for day, Monday–Sunday week or calendar
+      month, with an optional client filter. Hourly values sum saved entry calculations by currency;
+      fixed contract reference values are deduplicated by Project/Task scope and use the latest term
+      represented by work in the selected period. CSV keeps time-entry and fixed-contract records in
+      separate row types and amount columns. SQLite integration coverage checks date ranges, raw vs
+      rounded totals, hourly calculations and contract revisions; serializer coverage checks
+      distinct totals and spreadsheet-formula neutralization. `pnpm typecheck` and `pnpm test` pass;
+      keep this item open until the stacked PRs are integrated and validated on `dev`.
 
 **Exit:** the same historical input reproducibly yields the same operational report and export.
 

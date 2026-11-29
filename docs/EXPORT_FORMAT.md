@@ -105,3 +105,12 @@ A successful import writes desktop-only `import_history`; that history is never 
 ## Generic CSV
 
 The user-facing “Export CSV” report is a separate format optimized for spreadsheets and people. It is not the migration contract and may contain denormalized display values.
+
+The report export uses one CSV with a `record_type` column. `time_entry` rows contain saved raw and
+rounded durations, work/billing snapshots, currency and calculated hourly amount in integer minor
+units. `fixed_contract` rows are distinct contract-scope values, also in integer minor units; they
+are never repeated for every time entry. Sum `hourly_calculated_amount_minor` and
+`fixed_contract_amount_minor` separately. Fixed contract values are operational reference values,
+not recognized revenue. Historical revisions of one scope are not cumulative: the report includes
+the latest effective term for that scope represented by work in the selected period. Text cells are
+quoted, embedded quotes are doubled and spreadsheet formula prefixes are neutralized.

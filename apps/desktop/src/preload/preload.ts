@@ -29,6 +29,8 @@ const api: ObTrackerDesktopApi = {
   createManualTimeEntry: (input) => ipcRenderer.invoke(IPC.timeEntryCreate, input),
   editTimeEntry: (input) => ipcRenderer.invoke(IPC.timeEntryEdit, input),
   getDailyHistory: (date) => ipcRenderer.invoke(IPC.historyGetDay, date),
+  getTimeReport: (input) => ipcRenderer.invoke(IPC.reportGet, input),
+  exportTimeReportCsv: (input) => ipcRenderer.invoke(IPC.reportExportCsv, input),
   hideWindow: () => ipcRenderer.invoke(IPC.windowHide),
 };
 

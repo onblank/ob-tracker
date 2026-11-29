@@ -1,4 +1,14 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, Tray } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Tray,
+} from 'electron';
+import { writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -10,6 +20,7 @@ import {
   CreateTask,
   GetBootstrapState,
   GetDailyHistory,
+  GetTimeReport,
   GetTrackerState,
   EditTimeEntry,
   MonitorActiveTimer,
@@ -46,6 +57,7 @@ import type {
   StartTimerInput,
   ManualTimeEntryInput,
   EditTimeEntryInput,
+  GetTimeReportInput,
 } from '@obt/application';
 import type { Clock, IdGenerator, TimeZoneProvider } from '@obt/contracts';
 import {
@@ -62,6 +74,7 @@ import {
   SqliteWorkerRepository,
 } from '@obt/db-sqlite';
 import { IPC } from '../shared/ipc';
+import { serializeReportCsv } from '@obt/import-export';
 
 class SystemClock implements Clock {
   public now(): Date {
@@ -191,6 +204,15 @@ async function start(): Promise<void> {
     clock,
   );
   const getDailyHistory = new GetDailyHistory(workers, entries, timeZone);
+  const getTimeReport = new GetTimeReport(
+    workers,
+    clients,
+    projects,
+    tasks,
+    entries,
+    billingTerms,
+    timeZone,
+  );
   const createClient = new CreateClient(clients, billingTerms, settings, unitOfWork, clock, ids);
   const createProject = new CreateProject(clients, projects, clock, ids);
   const createTask = new CreateTask(clients, projects, tasks, clock, ids);
@@ -278,6 +300,30 @@ async function start(): Promise<void> {
   ipcMain.handle(IPC.historyGetDay, (_event, date: unknown) =>
     getDailyHistory.execute(date as string),
   );
+  ipcMain.handle(IPC.reportGet, (_event, input: unknown) =>
+    getTimeReport.execute(input as GetTimeReportInput),
+  );
+  ipcMain.handle(IPC.reportExportCsv, async (_event, input: unknown) => {
+    const report = getTimeReport.execute(input as GetTimeReportInput);
+    const csv = serializeReportCsv({
+      entries: report.entries,
+      fixedContracts: report.fixedContracts,
+    });
+    const options = {
+      title: 'Export report CSV',
+      defaultPath: join(
+        app.getPath('downloads'),
+        `ob-tracker-report-${report.startDate}-${report.endDate}.csv`,
+      ),
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+    };
+    const result = mainWindow
+      ? await dialog.showSaveDialog(mainWindow, options)
+      : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return false;
+    await writeFile(result.filePath, csv, 'utf8');
+    return true;
+  });
   ipcMain.handle(IPC.clientCreate, (_event, input: unknown) => {
     createClient.execute(input as CreateClientInput);
     return getTrackerState.execute();

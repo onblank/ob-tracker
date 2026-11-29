@@ -56,6 +56,41 @@ export interface WorkActual {
   readonly trackedSeconds: number;
 }
 
+export type ReportPeriod = 'day' | 'week' | 'month';
+
+export interface ReportTotals {
+  readonly trackedSeconds: number;
+  readonly roundedSeconds: number;
+  readonly billableSeconds: number;
+  readonly nonBillableSeconds: number;
+  readonly learningSeconds: number;
+}
+
+export interface ReportMoneyTotal {
+  readonly currencyCode: string;
+  readonly amountMinor: number;
+}
+
+export interface FixedContractReportItem {
+  readonly termId: string;
+  readonly targetType: 'project' | 'task';
+  readonly targetName: string;
+  readonly currencyCode: string;
+  readonly amountMinor: number;
+  readonly effectiveFrom: string;
+}
+
+export interface TimeReport {
+  readonly period: ReportPeriod;
+  readonly startDate: string;
+  readonly endDate: string;
+  readonly clientId: string | null;
+  readonly entries: TimeEntryListItem[];
+  readonly totals: ReportTotals;
+  readonly hourlyAmounts: ReportMoneyTotal[];
+  readonly fixedContracts: FixedContractReportItem[];
+}
+
 export interface Task {
   readonly id: string;
   readonly projectId: string;

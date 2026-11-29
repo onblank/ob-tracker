@@ -60,6 +60,12 @@ Fixed Project value is base contract scope. Explicit child billing is additional
 
 OB-Tracker reports tracked/billable/contract values, not accounting revenue recognition.
 
+Reports select completed entries by their local start date and support day, Monday–Sunday week and
+calendar month ranges. Raw time and rounded billing time remain separate. Hourly report values sum
+the entry's saved calculated amounts by currency. Fixed contract reference values are listed once
+per Project/Task scope using the latest effective term represented by work in the selected range;
+they are not multiplied by time entries and are not recognized revenue.
+
 ## Time
 
 Persist full instants, not “date + clock time”. Entries may cross midnight/month/year boundaries.

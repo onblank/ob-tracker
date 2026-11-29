@@ -21,6 +21,7 @@ import {
   ToggleFavorite,
   GetTrackerState,
   GetDailyHistory,
+  GetTimeReport,
   EditTimeEntry,
   MonitorActiveTimer,
   StartTimer,
@@ -842,6 +843,149 @@ describe('daily history', () => {
       'At next local day boundary',
     ]);
     expect(() => history.execute('2026-02-30')).toThrow(/valid calendar date/);
+    db.close();
+  });
+});
+
+describe('report periods and billing values', () => {
+  it('keeps raw, rounded, hourly and fixed contract totals distinct for day, week and month', () => {
+    const db = makeDb();
+    seedHierarchy(db);
+    const workers = new SqliteWorkerRepository(db);
+    const clients = new SqliteClientRepository(db);
+    const projects = new SqliteProjectRepository(db);
+    const tasks = new SqliteTaskRepository(db);
+    const entries = new SqliteTimeEntryRepository(db);
+    const billingTerms = new SqliteBillingTermRepository(db);
+    billingTerms.create({
+      id: '00000000-0000-4000-8000-000000000005',
+      clientId: null,
+      projectId: ids.project,
+      taskId: null,
+      billingModel: 'fixed',
+      hourlyRateMinor: null,
+      fixedAmountMinor: 250000,
+      currencyCode: 'EUR',
+      effectiveFrom: '2026-09-01T00:00:00.000Z',
+      effectiveTo: '2026-09-16T00:00:00.000Z',
+      createdAt: '2026-09-01T00:00:00.000Z',
+    });
+    billingTerms.create({
+      id: '00000000-0000-4000-8000-000000000009',
+      clientId: null,
+      projectId: ids.project,
+      taskId: null,
+      billingModel: 'fixed',
+      hourlyRateMinor: null,
+      fixedAmountMinor: 300000,
+      currencyCode: 'EUR',
+      effectiveFrom: '2026-09-16T00:00:00.000Z',
+      effectiveTo: null,
+      createdAt: '2026-09-16T00:00:00.000Z',
+    });
+    billingTerms.create({
+      id: '00000000-0000-4000-8000-000000000006',
+      clientId: null,
+      projectId: null,
+      taskId: ids.task,
+      billingModel: 'hourly',
+      hourlyRateMinor: 6000,
+      fixedAmountMinor: null,
+      currencyCode: 'EUR',
+      effectiveFrom: '2026-09-01T00:00:00.000Z',
+      effectiveTo: null,
+      createdAt: '2026-09-01T00:00:00.000Z',
+    });
+
+    const baseEntry = {
+      workerId: ids.worker,
+      clientId: ids.client,
+      projectId: ids.project,
+      startedTimezone: 'Europe/Madrid',
+      startedUtcOffsetMinutes: 120,
+      endedTimezone: 'Europe/Madrid',
+      endedUtcOffsetMinutes: 120,
+      source: 'manual' as const,
+      stopReason: 'manual' as const,
+      workTypeSnapshot: 'billable' as const,
+      roundingModeSnapshot: 'up' as const,
+      roundingIncrementMinutesSnapshot: 15 as const,
+    };
+    entries.create({
+      ...baseEntry,
+      id: '00000000-0000-4000-8000-000000000007',
+      taskId: ids.task,
+      startedAt: '2026-09-15T09:00:00.000Z',
+      endedAt: '2026-09-15T09:10:00.000Z',
+      note: 'Hourly task',
+      billingModelSnapshot: 'hourly',
+      billingTermIdSnapshot: '00000000-0000-4000-8000-000000000006',
+      hourlyRateMinorSnapshot: 6000,
+      currencyCodeSnapshot: 'EUR',
+      rawDurationSeconds: 600,
+      roundedDurationSeconds: 900,
+      calculatedAmountMinor: 1500,
+      createdAt: '2026-09-15T09:00:00.000Z',
+      updatedAt: '2026-09-15T09:10:00.000Z',
+    });
+    entries.create({
+      ...baseEntry,
+      id: '00000000-0000-4000-8000-000000000008',
+      taskId: null,
+      startedAt: '2026-09-16T09:00:00.000Z',
+      endedAt: '2026-09-16T09:30:00.000Z',
+      note: 'Project contract work',
+      billingModelSnapshot: 'fixed',
+      billingTermIdSnapshot: '00000000-0000-4000-8000-000000000009',
+      hourlyRateMinorSnapshot: null,
+      currencyCodeSnapshot: 'EUR',
+      rawDurationSeconds: 1800,
+      roundedDurationSeconds: 1800,
+      calculatedAmountMinor: 0,
+      createdAt: '2026-09-16T09:00:00.000Z',
+      updatedAt: '2026-09-16T09:30:00.000Z',
+    });
+
+    const report = new GetTimeReport(
+      workers,
+      clients,
+      projects,
+      tasks,
+      entries,
+      billingTerms,
+      fixedTimeZone,
+    );
+    expect(report.execute({ period: 'day', referenceDate: '2026-09-15' })).toMatchObject({
+      startDate: '2026-09-15',
+      endDate: '2026-09-15',
+      entries: [{ note: 'Hourly task' }],
+      totals: {
+        trackedSeconds: 600,
+        roundedSeconds: 900,
+        billableSeconds: 600,
+      },
+      hourlyAmounts: [{ currencyCode: 'EUR', amountMinor: 1500 }],
+      fixedContracts: [{ amountMinor: 250000, targetType: 'project' }],
+    });
+    expect(report.execute({ period: 'week', referenceDate: '2026-09-16' })).toMatchObject({
+      startDate: '2026-09-14',
+      endDate: '2026-09-20',
+      entries: [{ note: 'Project contract work' }, { note: 'Hourly task' }],
+      totals: {
+        trackedSeconds: 2400,
+        roundedSeconds: 2700,
+        billableSeconds: 2400,
+      },
+      hourlyAmounts: [{ currencyCode: 'EUR', amountMinor: 1500 }],
+      fixedContracts: [{ amountMinor: 300000, targetType: 'project' }],
+    });
+    expect(report.execute({ period: 'month', referenceDate: '2026-09-01' })).toMatchObject({
+      startDate: '2026-09-01',
+      endDate: '2026-09-30',
+      totals: { trackedSeconds: 2400, roundedSeconds: 2700 },
+      hourlyAmounts: [{ amountMinor: 1500 }],
+      fixedContracts: [{ amountMinor: 300000 }],
+    });
     db.close();
   });
 });

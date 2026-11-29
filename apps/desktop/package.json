@@ -25,6 +25,7 @@
     "@obt/contracts": "workspace:*",
     "@obt/db-sqlite": "workspace:*",
     "@obt/domain": "workspace:*",
+    "@obt/import-export": "workspace:*",
     "@obt/settings": "workspace:*",
     "@obt/shared": "workspace:*",
     "@obt/ui": "workspace:*",

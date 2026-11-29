@@ -211,6 +211,9 @@ importers:
       '@obt/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@obt/import-export':
+        specifier: workspace:*
+        version: link:../../packages/import-export
       '@obt/settings':
         specifier: workspace:*
         version: link:../../packages/settings

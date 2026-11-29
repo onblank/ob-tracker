@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { BootstrapState, TrackerState } from '@obt/application';
 import obTrackerLogo from '../../assets/brand/ob-tracker-logo.svg';
 import poweredByOnBlank from '../../assets/brand/powered-by-onblank.svg';
+import { ReportsView } from '../reports/ReportsView';
 import {
   ClientsView,
   BillingView,
@@ -123,6 +124,14 @@ export function AppShell({ state }: { state: BootstrapState }) {
           busy={busy}
           onSetTerm={(input) => mutate(() => window.obTracker.setBillingTerm(input))}
           onPreview={(input) => window.obTracker.previewBilling(input)}
+        />
+      );
+    if (active === 'Reports')
+      return (
+        <ReportsView
+          tracker={tracker}
+          onLoad={(input) => window.obTracker.getTimeReport(input)}
+          onExport={(input) => window.obTracker.exportTimeReportCsv(input)}
         />
       );
     if (active === 'Timer')

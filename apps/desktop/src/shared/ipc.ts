@@ -18,7 +18,9 @@ import type {
   SetBillingTermInput,
   BillingPreviewInput,
   BillingPreview,
+  GetTimeReportInput,
 } from '@obt/application';
+import type { TimeReport } from '@obt/contracts';
 
 export const IPC = {
   bootstrapGet: 'bootstrap:get',
@@ -47,6 +49,8 @@ export const IPC = {
   timeEntryCreate: 'time-entry:create',
   timeEntryEdit: 'time-entry:edit',
   historyGetDay: 'history:get-day',
+  reportGet: 'report:get',
+  reportExportCsv: 'report:export-csv',
   windowHide: 'window:hide',
 } as const;
 
@@ -77,5 +81,7 @@ export interface ObTrackerDesktopApi {
   createManualTimeEntry(input: ManualTimeEntryInput): Promise<TrackerState>;
   editTimeEntry(input: EditTimeEntryInput): Promise<TrackerState>;
   getDailyHistory(date: GetDailyHistoryInput): Promise<DailyHistory>;
+  getTimeReport(input: GetTimeReportInput): Promise<TimeReport>;
+  exportTimeReportCsv(input: GetTimeReportInput): Promise<boolean>;
   hideWindow(): Promise<void>;
 }
