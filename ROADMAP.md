@@ -138,7 +138,12 @@ entries or distorted totals.
       AppImage/Debian packages, checksums and an existing-tag recovery path. Packaging corrections
       landed through `b00c718`; native product-flow acceptance is tracked in 6.2.
 - [ ] **6.2 — Native acceptance.** Install and upgrade on all three platforms, preserve local
-      data and exercise tracking, tray, recovery and interchange from the installed app.
+      data and exercise tracking, tray, recovery and interchange from the installed app. The
+      acceptance sequence and evidence matrix are in [NATIVE_ACCEPTANCE.md](docs/NATIVE_ACCEPTANCE.md).
+      The current branch builds a universal macOS DMG and `hdiutil verify` confirms its image
+      integrity, but it has not been installed or exercised. Windows NSIS, Linux AppImage and Debian
+      installation/upgrade runs are also pending. Keep this iteration open until the matrix contains
+      passing native evidence for every distribution target.
 - [ ] **6.3 — Publish v1.** Review installer trust/signing status, verify downloadable assets and
       recovery instructions, and record owner approval once the product and interchange contracts
       are stable.

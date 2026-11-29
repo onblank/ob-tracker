@@ -50,6 +50,12 @@ and other desktop-local state excluded;
 other navigation areas remain planned foundations. There is no Central importer or runtime
 connection in this repository.
 
+Iteration 6.2 native acceptance is in progress on an open stacked PR. A macOS universal DMG can be
+built locally, but installer build or image integrity alone is not native acceptance; consult
+[docs/NATIVE_ACCEPTANCE.md](docs/NATIVE_ACCEPTANCE.md) and do not mark 6.2 complete until install,
+upgrade, data-preservation and offline-flow evidence is recorded for Windows, macOS, AppImage and
+Debian.
+
 Central has a separate internal browser app at `../central/apps/tracker` for authenticated onBlank
 workers. It may reproduce relevant product workflows and domain semantics, but it is not this
 offline application, does not share its SQLite source of truth and does not authorize synchronization
