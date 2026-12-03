@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   autoStopAt,
+  assertEntityStatusTransition,
   calculateClosedTimeEntry,
   calculateHourlyAmount,
   intervalsOverlap,
@@ -8,6 +9,7 @@ import {
   resolveWorkType,
   roundDurationSeconds,
   shouldAutoStop,
+  validateManualEntryInterval,
 } from './index';
 
 describe('work type', () => {
@@ -19,6 +21,19 @@ describe('work type', () => {
       'learning',
     );
     expect(resolveWorkType({ client: 'billable', project: null, task: null })).toBe('billable');
+  });
+});
+describe('entity lifecycle', () => {
+  it('allows progress, completion and explicit reopening but rejects resetting started work', () => {
+    expect(() => assertEntityStatusTransition('not_started', 'in_progress')).not.toThrow();
+    expect(() => assertEntityStatusTransition('in_progress', 'completed')).not.toThrow();
+    expect(() => assertEntityStatusTransition('completed', 'in_progress')).not.toThrow();
+    expect(() => assertEntityStatusTransition('in_progress', 'not_started')).toThrow(
+      /Cannot change status/,
+    );
+    expect(() => assertEntityStatusTransition('completed', 'not_started')).toThrow(
+      /Cannot change status/,
+    );
   });
 });
 describe('billing', () => {
@@ -74,6 +89,34 @@ describe('auto-stop', () => {
     expect(autoStopAt(1000, 86400)).toBe(86401000);
     expect(shouldAutoStop({ startedAtMs: 1000, nowMs: 86401000, maxDurationSeconds: 86400 })).toBe(
       true,
+    );
+  });
+});
+describe('manual time entry validation', () => {
+  const nowMs = Date.parse('2026-09-15T12:00:00.000Z');
+  it('accepts a closed interval within the configured maximum', () => {
+    expect(() =>
+      validateManualEntryInterval({
+        startedAtMs: nowMs - 60 * 60 * 1000,
+        endedAtMs: nowMs,
+        nowMs,
+        maxDurationSeconds: 86400,
+      }),
+    ).not.toThrow();
+  });
+  it('rejects future, empty and overlong intervals', () => {
+    const valid = {
+      startedAtMs: nowMs - 60_000,
+      endedAtMs: nowMs,
+      nowMs,
+      maxDurationSeconds: 86400,
+    };
+    expect(() => validateManualEntryInterval({ ...valid, endedAtMs: nowMs + 1 })).toThrow(/future/);
+    expect(() => validateManualEntryInterval({ ...valid, startedAtMs: nowMs })).toThrow(
+      /positive duration/,
+    );
+    expect(() => validateManualEntryInterval({ ...valid, startedAtMs: nowMs - 86401_000 })).toThrow(
+      /maximum duration/,
     );
   });
 });

@@ -3,12 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./native": "./src/native.ts"
+  },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@obt/domain": "workspace:*",
+    "@obt/contracts": "workspace:*",
     "@obt/shared": "workspace:*",
     "zod": "4.6.5"
   }

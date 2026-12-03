@@ -20,6 +20,15 @@ export function App() {
       .catch((reason: unknown) => {
         setError(reason instanceof Error ? reason.message : 'Unable to initialize OB-Tracker');
       });
+    const removeImportListener = desktopApi.onPortableImportComplete(() => {
+      desktopApi
+        .getBootstrapState()
+        .then(setState)
+        .catch((reason: unknown) => {
+          setError(reason instanceof Error ? reason.message : 'Unable to refresh imported data.');
+        });
+    });
+    return removeImportListener;
   }, []);
 
   if (error)

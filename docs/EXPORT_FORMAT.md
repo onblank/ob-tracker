@@ -70,6 +70,27 @@ These headers are also exposed as constants by `@obt/import-export`; change them
 - Money uses integer minor units.
 - Currency uses uppercase three-letter code.
 - Booleans are not currently part of the shared v1 tables.
+- CSV files use CRLF records; text values are quoted and embedded quotes are doubled. Quoted empty
+  text remains distinct from an unquoted empty/null value.
+- Import rejects invalid UTF-8, unexpected headers, extra/missing columns, unsafe integers and
+  unsupported enum or row combinations.
+
+## Current application support
+
+The desktop export/import flow implements this v1 contract. Import validates the full archive
+before opening the database transaction, including ZIP entry names/count, CRC, manifest, hashes,
+row counts, schemas, references, billing-term intervals and time-entry overlap. Archives larger
+than 250 MiB, entries larger than 100 MiB, unsafe compression ratios, encrypted/multi-disk/ZIP64
+containers and non-regular entries are rejected. The UI previews the worker and record count and
+requires confirmation before import. Import is transactional and refreshes the visible tracker
+state after success.
+
+Packaged desktop builds register `.obtracker` as an operating-system file type. Opening an archive
+launches OB-Tracker or focuses the running instance and presents the same validated preview and
+confirmation used by manual import. A cancelled confirmation leaves the database unchanged.
+
+Import history, application settings, favorites, backup files/history and machine-local paths are
+not included in the archive. Import history is stored locally only after a successful transaction.
 
 ## Import v1
 
@@ -105,3 +126,12 @@ A successful import writes desktop-only `import_history`; that history is never 
 ## Generic CSV
 
 The user-facing “Export CSV” report is a separate format optimized for spreadsheets and people. It is not the migration contract and may contain denormalized display values.
+
+The report export uses one CSV with a `record_type` column. `time_entry` rows contain saved raw and
+rounded durations, work/billing snapshots, currency and calculated hourly amount in integer minor
+units. `fixed_contract` rows are distinct contract-scope values, also in integer minor units; they
+are never repeated for every time entry. Sum `hourly_calculated_amount_minor` and
+`fixed_contract_amount_minor` separately. Fixed contract values are operational reference values,
+not recognized revenue. Historical revisions of one scope are not cumulative: the report includes
+the latest effective term for that scope represented by work in the selected period. Text cells are
+quoted, embedded quotes are doubled and spreadsheet formula prefixes are neutralized.

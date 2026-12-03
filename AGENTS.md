@@ -19,6 +19,11 @@ release/distribution model, the global file is mandatory.
 The global network-integration model does not authorize an OB-Tracker runtime connection: the
 offline and Central-prohibition rules below are stricter and remain authoritative.
 
+## Development roadmap
+
+Use [ROADMAP.md](ROADMAP.md) to select the next ready iteration and record closure evidence in
+its implementation PR.
+
 ## Product
 
 - Product: OB-Tracker
@@ -35,9 +40,21 @@ Read the closest nested `AGENTS.md` too.
 
 This is an independent pnpm/Turborepo repository with the Electron desktop shell, Clean Architecture
 package boundaries, SQLite migrations, domain policies/tests, a documented `.obtracker` v1 contract
-and native packaging configuration. The renderer currently provides the application shell and local
-onboarding foundation; do not describe every planned navigation area or end-user workflow as shipped.
-There is no Central importer or runtime connection in this repository.
+and native packaging configuration. The renderer currently implements onboarding, timer switching,
+daily history, Client/Project/Task lifecycle, optional Task tracking, local favorites, recency-based
+selection, planning estimates/budgets, hierarchy search/status filters, effective-dated billing,
+day/week/month reports with generic CSV export, idle resolution, configurable tray/shortcut controls
+and local verified backup/restore. Iterations 3.1–5.3 are under open PRs and still require
+integration validation on `dev`; 5.3 adds the v1 portable archive export/import flow, with settings
+and other desktop-local state excluded;
+other navigation areas remain planned foundations. There is no Central importer or runtime
+connection in this repository.
+
+Iteration 6.2 native acceptance is in progress on an open stacked PR. A macOS universal DMG can be
+built locally, but installer build or image integrity alone is not native acceptance; consult
+[docs/NATIVE_ACCEPTANCE.md](docs/NATIVE_ACCEPTANCE.md) and do not mark 6.2 complete until install,
+upgrade, data-preservation and offline-flow evidence is recorded for Windows, macOS, AppImage and
+Debian.
 
 Central has a separate internal browser app at `../central/apps/tracker` for authenticated onBlank
 workers. It may reproduce relevant product workflows and domain semantics, but it is not this
