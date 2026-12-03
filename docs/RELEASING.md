@@ -30,6 +30,10 @@ Official release pipeline targets:
 - Linux x64: `.AppImage` and `.deb`
 - `SHA256SUMS`
 
+Manual install, upgrade and offline runtime acceptance is recorded separately in
+[NATIVE_ACCEPTANCE.md](NATIVE_ACCEPTANCE.md). Building and publishing artifacts does not replace
+that installed-app acceptance.
+
 GitHub Releases is the initial download surface. A future `onblanksystems.com/OpenSource` page can link to or mirror the same assets.
 
 The Release workflow can also be dispatched manually with an existing `release_tag`. By default it

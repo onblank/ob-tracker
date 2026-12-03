@@ -26,6 +26,7 @@ export function Onboarding({ initialSettings, onComplete }: Props) {
   const [hourlyRate, setHourlyRate] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -49,6 +50,26 @@ export function Onboarding({ initialSettings, onComplete }: Props) {
       onComplete(next);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to save onboarding settings.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function importArchive() {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await window.obTracker.importPortableArchive();
+      if (!result) {
+        setNotice('Import cancelled.');
+        return;
+      }
+      const next = await window.obTracker.getBootstrapState();
+      await i18n.changeLanguage(next.settings.language);
+      onComplete(next);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to import portable data.');
     } finally {
       setBusy(false);
     }
@@ -166,8 +187,22 @@ export function Onboarding({ initialSettings, onComplete }: Props) {
               {error}
             </p>
           )}
+          {notice && (
+            <p className="settings-message" role="status">
+              {notice}
+            </p>
+          )}
           <button className="primary-button" disabled={busy} type="submit">
             {busy ? 'Saving…' : t('start')}
+          </button>
+          <button
+            aria-label="Import existing .obtracker data"
+            className="secondary-button"
+            disabled={busy}
+            onClick={() => void importArchive()}
+            type="button"
+          >
+            {busy ? 'Importing…' : 'Import'}
           </button>
         </form>
       </section>
